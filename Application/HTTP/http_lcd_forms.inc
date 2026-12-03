@@ -5,13 +5,16 @@
 #define FORM_SDRAM
 #endif
 static HTTP_LCDFormData form_published FORM_SDRAM, form_request FORM_SDRAM;
+static uint32_t form_baseline_hash[HTTP_LCD_FORM_FIELDS];
+static uint8_t form_changed[HTTP_LCD_FORM_FIELDS];
 static char form_target[HTTP_SETTINGS_TARGET_MAX + 1u] FORM_SDRAM;
-static unsigned form_operation, form_active, form_port, form_names, form_mode, form_base_mode;
+static unsigned form_operation, form_active, form_port, form_names, form_mode;
+static int form_save_result;
 static uint32_t form_serial, form_last;
 /* SDRAM is NOLOAD on H7. Readiness must live in zeroed internal BSS, not in
  * form_published, whose serial/revision may survive reset or contain garbage. */
 static unsigned form_initialized, form_ready;
-static unsigned form_pwm_changed, form_pwm_base;
+static unsigned form_pwm_changed, form_pwm_base, form_detached;
 const HTTP_SettingPage *HTTP_LCDFormRoute ( unsigned port, unsigned mode, int names_only, uint16_t *instance )
 {
 	if ( !instance || port < 1 || port > 33 )
@@ -123,6 +126,13 @@ void HTTP_LCDFormClose ( void )
 	form_active = 0;
 	taskEXIT_CRITICAL ();
 }
+int HTTP_LCDFormSaveResult ( void )
+{
+	taskENTER_CRITICAL ();
+	int result = form_save_result;
+	taskEXIT_CRITICAL ();
+	return result;
+}
 int HTTP_LCDFormWanted ( void )
 {
 	taskENTER_CRITICAL ();
@@ -153,6 +163,15 @@ int HTTP_LCDFormRead ( HTTP_LCDFormData *out )
 	taskEXIT_CRITICAL ();
 	return valid;
 }
+static uint32_t FormValueHash ( const char *value )
+{
+	uint32_t hash = 2166136261u;
+	do
+	{
+		hash = ( hash ^ (unsigned char) *value ) * 16777619u;
+	} while ( *value++ );
+	return hash;
+}
 int HTTP_LCDFormSave ( const HTTP_LCDFormData *base, const HTTP_LCDFormData *draft )
 {
 	if ( !base || !draft || !base->page || !base->count || base->count > HTTP_LCD_FORM_FIELDS || base->serial != draft->serial ||
@@ -160,16 +179,26 @@ int HTTP_LCDFormSave ( const HTTP_LCDFormData *base, const HTTP_LCDFormData *dra
 		 base->names_only != draft->names_only || base->count != draft->count || draft->pwm > 100 )
 		return 0;
 	for ( unsigned i = 0; i < draft->count; ++i )
-		if ( !memchr ( draft->values[i], 0, HTTP_LCD_FORM_VALUE ) )
+		if ( !memchr ( draft->values[i], 0, HTTP_LCD_FORM_VALUE ) || !memchr ( base->values[i], 0, HTTP_LCD_FORM_VALUE ) )
 			return 0;
 	taskENTER_CRITICAL ();
-	int accepted = !form_operation && form_active && base->serial == form_serial;
+	int accepted = !form_operation;
 	if ( accepted )
 	{
 		form_request = *draft;
+		form_detached = !form_active || base->serial != form_serial;
+		if ( form_detached )
+			for ( unsigned i = 0; i < base->count; ++i )
+			{
+				form_changed[i] = strcmp ( base->values[i], draft->values[i] ) != 0;
+				if ( form_changed[i] )
+					form_baseline_hash[i] = FormValueHash ( base->values[i] );
+			}
 		form_pwm_changed = base->pwm != draft->pwm;
 		form_pwm_base = base->pwm;
 		form_request.hash = base->hash;
+		form_request.base_mode = base->base_mode;
+		form_save_result = LCD_FORM_BUSY;
 		form_operation = 2;
 		form_published.status = LCD_FORM_BUSY;
 		form_published.revision += 2;
@@ -251,12 +280,25 @@ static int FormCommit ( void )
 {
 	uint16_t instance_now = 0;
 	if ( form_request.page != HTTP_LCDFormRoute ( form_request.port, form_request.mode, form_request.names_only, &instance_now ) || instance_now != form_request.instance ||
-		 HTTP_SettingsPortMode ( form_request.port ) != form_base_mode || FormHash ( &form_request ) != form_request.hash )
+		 HTTP_SettingsPortMode ( form_request.port ) != form_request.base_mode ||
+		 ( !form_detached && FormHash ( &form_request ) != form_request.hash ) )
 		return LCD_FORM_CONFLICT;
+	if ( form_detached )
+		for ( unsigned i = 0; i < form_request.count; ++i )
+		{
+			const HTTP_SettingField *field = &form_request.page->fields[HTTP_LCDFormFieldIndex ( &form_request, i )];
+			const char *current = HTTP_SettingsGet ( form_request.page, form_request.instance, field );
+			if ( !current )
+				current = "";
+			if ( !form_changed[i] )
+				snprintf ( form_request.values[i], HTTP_LCD_FORM_VALUE, "%s", current );
+			else if ( FormValueHash ( current ) != form_baseline_hash[i] && strcmp ( current, form_request.values[i] ) )
+				return LCD_FORM_CONFLICT;
+		}
 	if ( form_request.mode == HTTP_MODE_PWM && form_pwm_changed )
 	{
 		/* Configuring an inactive type must never drive a live output. */
-		if ( form_base_mode != HTTP_MODE_PWM )
+		if ( form_request.base_mode != HTTP_MODE_PWM )
 			return LCD_FORM_CONFLICT;
 		const RelayState *state = RELAY_GetState ( form_request.port );
 		unsigned current = state && state->pwm_valid ? state->pwm_percent : 0;
@@ -319,6 +361,7 @@ void HTTP_LCDFormService ( uint32_t now )
 		form_initialized = 1;
 	}
 	int status = operation == 2 ? FormCommit () : LCD_FORM_READY;
+	int save_result = status;
 	taskENTER_CRITICAL ();
 	++form_published.revision;
 	taskEXIT_CRITICAL ();
@@ -326,8 +369,8 @@ void HTTP_LCDFormService ( uint32_t now )
 	{
 		form_published.serial = form_serial;
 		form_published.port = form_port;
-		form_base_mode = HTTP_SettingsPortMode ( form_port );
-		form_published.mode = form_mode == 255 ? form_base_mode : form_mode;
+		form_published.base_mode = HTTP_SettingsPortMode ( form_port );
+		form_published.mode = form_mode == 255 ? form_published.base_mode : form_mode;
 		form_published.names_only = form_names;
 		form_published.page = HTTP_LCDFormRoute ( form_port, form_published.mode, form_names, &form_published.instance );
 		if ( form_published.page && !strcmp ( form_published.page->route, "/set" ) )
@@ -356,6 +399,8 @@ void HTTP_LCDFormService ( uint32_t now )
 	taskENTER_CRITICAL ();
 	++form_published.revision;
 	form_ready = 1;
+	if ( operation == 2 )
+		form_save_result = save_result;
 	if ( operation )
 		form_operation = 0;
 	taskEXIT_CRITICAL ();

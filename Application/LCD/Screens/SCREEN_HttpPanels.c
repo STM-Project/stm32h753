@@ -9,6 +9,7 @@
 #include "touch.h"
 #include "SCREEN_Navigation.h"
 #include "LCD_SensorThresholds.h"
+#include "http_sensor_lcd.h"
 #include "Keyboard.h"
 #include <stdlib.h>
 #include <stdio.h>
@@ -57,10 +58,13 @@ static struct
 	} tiles[HTTP_LCD_PORTS];
 	HTTP_LCDPanelData data, latest;
 } ui;
+enum SettingsSaveStage { SAVE_IDLE, SAVE_START, SAVE_FORM, SAVE_THRESHOLDS };
 /* Local edits survive next/prev navigation, but not a power cycle. */
 static struct
 {
 	int initialized, saveError, saved;
+	enum SettingsSaveStage savingDetails;
+	unsigned savingThreshold;
 	int8_t draftMode[HTTP_LCD_PORTS];
 	uint8_t draftBase[HTTP_LCD_PORTS];
 	uint32_t saving, savingNames;
@@ -69,7 +73,7 @@ static struct
 } edit;
 static int EditSaving ( void )
 {
-	return edit.saving || edit.savingNames;
+	return edit.savingDetails || edit.saving || edit.savingNames;
 }
 static const char *ShownName ( unsigned port )
 {
@@ -482,10 +486,90 @@ static void CopyTile ( int index )
 				 pLcd + SCRATCH + row * ui.tiles[index].w, (size_t) ui.tiles[index].w * sizeof *pLcd );
 }
 #include "lcd_port_forms.inc"
+static int SettingsHaveDetails ( void )
+{
+	if ( formDrafts )
+		return 1;
+	for ( unsigned port = 1; port <= LCD_THRESHOLD_PORTS; ++port )
+		if ( LCD_ThresholdDraftPending ( port ) )
+			return 1;
+	return 0;
+}
+
+static void SettingsSaveModesAndNames ( void )
+{
+	uint8_t changed[HTTP_LCD_PORTS], modes[HTTP_LCD_PORTS];
+	unsigned count = 0, names = 0;
+	for ( unsigned i = 0; i < HTTP_LCD_PORTS; ++i )
+	{
+		changed[i] = edit.draftMode[i] >= 0;
+		modes[i] = changed[i] ? (uint8_t) edit.draftMode[i] : ui.data.ports[i].mode;
+		count += changed[i];
+		names += edit.nameChanged[i] != 0;
+	}
+	if ( count )
+	{
+		edit.saving = HTTP_LCDPanelSaveModes ( changed, modes, edit.draftBase );
+		edit.saveError |= !edit.saving;
+	}
+	if ( names )
+	{
+		edit.savingNames = HTTP_LCDPanelSaveNames ( edit.nameChanged, edit.names, edit.nameBase );
+		edit.saveError |= !edit.savingNames;
+	}
+	edit.saved = !EditSaving () && !edit.saveError;
+}
+
+/* Parameter commits precede mode changes so an inactive form is checked
+ * against the mode and settings seen when the draft was opened. */
+static void SettingsSaveDetails ( void )
+{
+	if ( edit.savingDetails == SAVE_FORM )
+	{
+		int status = HTTP_LCDFormSaveResult ();
+		if ( status == LCD_FORM_BUSY )
+			return;
+		if ( status == LCD_FORM_SAVED )
+			FormRemoveSavedDraft ();
+		else
+			edit.saveError = 1;
+	}
+	else if ( edit.savingDetails == SAVE_THRESHOLDS )
+	{
+		int status = HTTP_SensorLCDResult ();
+		if ( status == SENSOR_LCD_PENDING )
+			return;
+		if ( status == SENSOR_LCD_SAVED )
+			LCD_ThresholdDraftSaved ( edit.savingThreshold );
+		else
+			edit.saveError = 1;
+	}
+	edit.savingDetails = SAVE_IDLE;
+	if ( !edit.saveError )
+	{
+		if ( formDrafts )
+			edit.savingDetails = FormSubmitDraft () ? SAVE_FORM : SAVE_IDLE;
+		else
+			for ( unsigned port = 1; port <= LCD_THRESHOLD_PORTS; ++port )
+				if ( LCD_ThresholdDraftPending ( port ) )
+				{
+					edit.savingThreshold = port;
+					edit.savingDetails = LCD_ThresholdDraftSubmit ( port ) ? SAVE_THRESHOLDS : SAVE_IDLE;
+					break;
+				}
+		if ( edit.savingDetails )
+			return;
+		if ( SettingsHaveDetails () )
+			edit.saveError = 1;
+		else
+			SettingsSaveModesAndNames ();
+	}
+	ui.full = ui.dirty = 1;
+}
 static int settingsModal, settingsReturnScroll, settingsModalResult;
 int LCD_HttpPanelModal ( void )
 {
-	return settingsModal != 0;
+	return settingsModal != 0 || EditSaving ();
 }
 static uint32_t RelayTextColor ( const char *state )
 {
@@ -638,13 +722,18 @@ static void Header ( void )
 		}
 		else if ( edit.saveError )
 		{
-			notice = "Nie zapisano ustawien. Sprawdz SD lub ponow wybor.";
+			notice = "Pozostaly niezapisane zmiany. Sprawdz wpisy i karte SD.";
 			notice_color = 0xFFFF8888U;
 		}
 		else if ( edit.saved )
 		{
 			notice = "Zapisano na SD. Ustawienia sa dostepne w HTTP.";
 			notice_color = GREEN;
+		}
+		else if ( SettingsHaveDetails () )
+		{
+			notice = "Niezapisane zmiany. Nacisnij Zapisz.";
+			notice_color = 0xFFFFCC55U;
 		}
 		else
 			for ( unsigned i = 0; i < HTTP_LCD_PORTS; ++i )
@@ -953,6 +1042,8 @@ int LCD_HttpPanel ( uint8_t mode, int settings )
 		ui.full = 1;
 		ui.dirty = 1;
 	}
+	if ( edit.savingDetails )
+		SettingsSaveDetails ();
 	uint32_t now = HAL_GetTick ();
 	if ( (uint32_t) ( now - ui.sample ) >= 250U )
 	{
@@ -1009,31 +1100,9 @@ int LCD_HttpPanel ( uint8_t mode, int settings )
 		{
 			if ( save_hit && !EditSaving () )
 			{
-				uint8_t changed[HTTP_LCD_PORTS], modes[HTTP_LCD_PORTS];
-				unsigned count = 0, names = 0;
-				for ( unsigned i = 0; i < HTTP_LCD_PORTS; ++i )
-				{
-					changed[i] = edit.draftMode[i] >= 0;
-					modes[i] = changed[i] ? (uint8_t) edit.draftMode[i] : ui.data.ports[i].mode;
-					count += changed[i];
-					names += edit.nameChanged[i] != 0;
-				}
-				if ( count || names )
-				{
-					edit.saveError = edit.saved = 0;
-					if ( count )
-					{
-						edit.saving = HTTP_LCDPanelSaveModes ( changed, modes, edit.draftBase );
-						if ( !edit.saving )
-							edit.saveError = 1;
-					}
-					if ( names )
-					{
-						edit.savingNames = HTTP_LCDPanelSaveNames ( edit.nameChanged, edit.names, edit.nameBase );
-						if ( !edit.savingNames )
-							edit.saveError = 1;
-					}
-				}
+				edit.saveError = edit.saved = 0;
+				edit.savingDetails = SAVE_START;
+				SettingsSaveDetails ();
 				Header ();
 			}
 			ui.capture = 0;

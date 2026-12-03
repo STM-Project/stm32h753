@@ -45,6 +45,12 @@ XY_Touch_Struct screenTouchPos;
 unsigned lcdThresholdPort,lcdThresholdHumidity;static int threshold_active,threshold_back,form_save_calls;
 void SCREEN_NavigationRestore(void){}void SCREEN_NavigationEnter(uint32_t now,int d){(void)now;(void)d;}
 int LCD_SensorThresholds(uint8_t m){if(m==1)threshold_active=1;if(m==2)threshold_active=0;if(m==0&&threshold_back){threshold_back=0;return LCD_THRESH_BACK;}return 0;}
+static unsigned threshold_staged,threshold_submits;
+static int threshold_save_status;
+int LCD_ThresholdDraftPending(unsigned port){return port==threshold_staged;}
+int LCD_ThresholdDraftSubmit(unsigned port){assert(port==threshold_staged);threshold_submits++;threshold_save_status=SENSOR_LCD_PENDING;return 1;}
+void LCD_ThresholdDraftSaved(unsigned port){assert(port==threshold_staged);threshold_staged=0;}
+int HTTP_SensorLCDResult(void){return threshold_save_status;}
 static HTTP_LCDFormData formModel;
 static int form_read_delay;
 unsigned HTTP_LCDFormFieldIndex(const HTTP_LCDFormData*d,unsigned row){return d->names_only?d->port-1:row;}
@@ -57,7 +63,8 @@ uint32_t HTTP_LCDFormOpenMode(unsigned port,unsigned mode,int names){
 }
 void HTTP_LCDFormClose(void){}
 int HTTP_LCDFormRead(HTTP_LCDFormData*out){if(form_read_delay||!formModel.serial)return 0;*out=formModel;return 1;}
-int HTTP_LCDFormSave(const HTTP_LCDFormData*base,const HTTP_LCDFormData*draft){assert(base->serial==formModel.serial);form_save_calls++;formModel=*draft;formModel.status=LCD_FORM_SAVED;formModel.hash++;return 1;}
+int HTTP_LCDFormSave(const HTTP_LCDFormData*base,const HTTP_LCDFormData*draft){assert(base->serial==draft->serial);form_save_calls++;formModel=*draft;formModel.status=LCD_FORM_SAVED;formModel.hash++;return 1;}
+int HTTP_LCDFormSaveResult(void){return formModel.status;}
 void SCREEN_ResetAllParameters(void){}void LCD_TOUCH_DeleteAllSetTouch(void){}
 void HTTP_LCDPanelActive(int a){active=a;}
 int HTTP_LCDPanelRead(HTTP_LCDPanelData*out){*out=model;return 1;}
@@ -315,10 +322,16 @@ int main(void){
  preview("lcd-settings-keyboard");touch(1,630,30);touch(0,630,30);assert(lcdForm.editing==-1&&!strcmp(lcdFormDraft.values[1],"12"));
  touch(1,746,100);touch(1,746,400);touch(0,746,400);assert(lcdForm.scroll>0);
  lcdForm.scroll=FormMaximum();FormDraw();preview("lcd-settings-adc-bottom");
- touch(1,630,30);touch(0,630,30);LCD_HttpPanel(0,1);assert(form_save_calls==1&&!lcdForm.dirty&&!lcdForm.pending);
+ touch(1,630,30);touch(0,630,30);assert(form_save_calls==0&&lcdForm.dirty);
+ touch(1,70,30);touch(0,70,30);assert(!LCD_HttpPanelModal()&&ui.settings==1&&formDrafts);
+ assert(SettingsOpen(15,0));assert(!strcmp(lcdFormDraft.values[1],"12")&&form_save_calls==0);
+ touch(1,70,30);touch(0,70,30);assert(!LCD_HttpPanelModal());
+ threshold_staged=1;
+ touch(1,630,30);touch(0,630,30);assert(form_save_calls==1&&EditSaving());
  assert(!strcmp(formModel.values[1],"12"));
- strcpy(formModel.values[1],"99");formModel.hash++;tick+=250;LCD_HttpPanel(0,1);assert(!strcmp(lcdFormDraft.values[1],"99"));
- touch(1,70,30);touch(0,70,30);assert(!LCD_HttpPanelModal()&&ui.settings==1);
+ LCD_HttpPanel(0,1);assert(threshold_submits==1&&EditSaving());
+ threshold_save_status=SENSOR_LCD_SAVED;
+ LCD_HttpPanel(0,1);assert(!EditSaving()&&edit.saved&&!formDrafts&&!threshold_staged);
  char original_name[31];strcpy(original_name,model.ports[14].name);
  int created_before=native_creates;unsigned name_writes_before=name_save_calls;
  touch(1,CONTENT_X+60,TOP+30);touch(0,CONTENT_X+60,TOP+30);
@@ -355,7 +368,8 @@ int main(void){
  model.ports[27].mode=HTTP_MODE_TIMER;tick+=250;LCD_HttpPanel(0,1);
  assert(SettingsOpen(28,0));LCD_HttpPanel(0,1);assert(lcdFormDraft.count==19);preview("lcd-settings-timer");
  form_touch_field(8);assert(!strcmp(lcdFormDraft.values[8],"1"));
- touch(1,500,30);touch(0,500,30);assert(!lcdForm.dirty);touch(1,70,30);touch(0,70,30);assert(!LCD_HttpPanelModal());
+ touch(1,500,30);touch(0,500,30);assert(lcdForm.dirty);touch(1,70,30);touch(0,70,30);assert(!LCD_HttpPanelModal());
+ touch(1,630,30);touch(0,630,30);LCD_HttpPanel(0,1);assert(!EditSaving()&&!formDrafts);
  model.ports[27].mode=HTTP_MODE_THERMOSTAT;tick+=250;LCD_HttpPanel(0,1);
  assert(SettingsOpen(28,0));LCD_HttpPanel(0,1);assert(lcdFormDraft.count==7);
  char option_label[64];FormOptionLabel(FormField(0),"T01",option_label,sizeof option_label);assert(!strcmp(option_label,"Temp. port 1"));
@@ -448,7 +462,7 @@ C += '\n' + re.search(r'int SCREEN_NavigationNext\s*\(.*?\n}', (ROOT/'Applicatio
 def glyph_header():
  widths=[];offsets=[];heights=[];pixels=bytearray()
  for size in [16,21,27,24,35]:
-  font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/'+'DejaVuSans.ttf',size-3)
+  font=ImageFont.truetype('/usr/share/fonts/truetype/dejavu/'+'DejaVuSans.ttf',size-3,layout_engine=ImageFont.Layout.BASIC)
   ws=[];offs=[];heights.append(size)
   for c in range(256):
    w=max(1,int(font.getlength(chr(c))+.5));ws.append(w);offs.append(len(pixels));im=Image.new('L',(w,size));from PIL import ImageDraw
@@ -462,7 +476,8 @@ with tempfile.TemporaryDirectory() as d:
  shutil.copy(ROOT/'Application/HTTP/http_lcd_panels.h',p/'http_lcd_panels.h')
  shutil.copy(ROOT/'Application/LPC2148/http_lpc_panel.h',p/'http_lpc_panel.h')
  for n in ['http_lcd_forms.h','http_settings_model.h','http_settings_catalog.h']:shutil.copy(ROOT/'Application/HTTP'/n,p/n)
- (p/'LCD_SensorThresholds.h').write_text('enum{LCD_THRESH_UPDATE=0,LCD_THRESH_ENTER=1,LCD_THRESH_EXIT=2,LCD_THRESH_BACK=2};extern unsigned lcdThresholdPort,lcdThresholdHumidity;int LCD_SensorThresholds(uint8_t);')
+ (p/'http_sensor_lcd.h').write_text('enum{SENSOR_LCD_PENDING=1,SENSOR_LCD_SAVED=2}; int HTTP_SensorLCDResult(void);')
+ (p/'LCD_SensorThresholds.h').write_text('#define LCD_THRESHOLD_PORTS 20\nenum{LCD_THRESH_UPDATE=0,LCD_THRESH_ENTER=1,LCD_THRESH_EXIT=2,LCD_THRESH_BACK=2};extern unsigned lcdThresholdPort,lcdThresholdHumidity;int LCD_SensorThresholds(uint8_t);int LCD_ThresholdDraftPending(unsigned);int LCD_ThresholdDraftSubmit(unsigned);void LCD_ThresholdDraftSaved(unsigned);')
  (p/'SCREEN_Navigation.h').write_text('void SCREEN_NavigationRestore(void);void SCREEN_NavigationEnter(uint32_t,int);')
  (p/'support.h').write_text(SUPPORT)
  keyboard_ast=ast.parse((ROOT/'tests/lcd_sensor_thresholds_test.py').read_text())

@@ -42,9 +42,9 @@ Temperatura: zakres typu int16 w jednostkach 0.1 C, bez dopisywania nowych
 ograniczen do modelu H7. Czas zwloki: 0..5999 sekund, na kafelku jako mm:ss;
 w edytorze podaj liczbe SEKUND, np. `90` daje `01:30`.
 
-`Zapisz` zapisuje oba kafelki danego portu. `Odrzuc` przywraca ostatnio
-zapisane wartosci. Strzalki wybieraja port 1..20; niezapisane zmiany blokuja
-zmiane portu do uzycia Zapisz lub Odrzuc. Wyjscie z ekranu odrzuca szkic.
+`Gotowe` odkłada wartość do szkicu danego portu w pamięci. `Wroc` zachowuje
+szkic przy powrocie do listy i ponownym otwarciu portu. Tylko główny przycisk
+`Zapisz` na LCD `/set` przekazuje szkic do zapisu.
 
 ## Wspolne ustawienia LCD / HTTP / SD
 
@@ -66,10 +66,8 @@ kazdym oczekiwaniem w petli WiFi. Zapis z LCD budzi to zadanie powiadomieniem.
 Po zmianie z WWW otwarty LCD odswieza pola automatycznie przy kolejnym
 UPDATE, jezeli nie trwa edycja ani dotyk. Aktywna edycja pozostaje na ekranie;
 jesli WWW zmieni ten sam port, zapis starego szkicu zostanie odrzucony.
-`Odrzuc` pobiera wtedy najnowsze wartosci. Zmiana innego portu nie blokuje zapisu.
-
-`Zapisz` wysyla oba czujniki do modelu. Wynik 1 z `LCD_SensorThresholds`
-pojawia sie dopiero po potwierdzonym zapisie, nie po dodaniu do kolejki.
+Zmiana innego portu nie blokuje zapisu. Na głównym ekranie `/set` szkice
+są zapisywane kolejno, a błędny zapis zachowuje pozostałe niezapisane zmiany.
 Obie drogi uzywaja tej samej walidacji i adaptera SD: `0:/h7sense.bin`,
 kopia `.bak`, plik przejsciowy `.tmp`. Po sukcesie aktualizowane sa rowniez
 pola `HTTP_AllSettingsData.sensors`. Po bledzie SD szkic zostaje na LCD,

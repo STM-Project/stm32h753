@@ -17,8 +17,11 @@ const LCD_SensorThreshold *LCD_SensorThresholdGet ( unsigned port, unsigned humi
 extern unsigned lcdThresholdPort; /* 1..20, default 1 */
 extern unsigned lcdThresholdHumidity; /* 0: temperature only; 1: temperature + RH. */
 extern volatile int lcdThresholdResult;
-/* Reads the shared HTTP settings. Save is asynchronous through the WiFi task.
- * Return 1 for successful Save, 0 otherwise; -1 mode, -2 LCD resolution,
+/* The /set screen submits staged thresholds to the shared settings owner. */
+int LCD_ThresholdDraftPending ( unsigned port );
+int LCD_ThresholdDraftSubmit ( unsigned port );
+void LCD_ThresholdDraftSaved ( unsigned port );
+/* Returns LCD_THRESH_BACK or 0; -1 mode, -2 LCD resolution,
  * -3 SD font, -4 touch registration. Font files: Arial 12, 14, 18 bold.
  */
 int LCD_SensorThresholds ( uint8_t mode );

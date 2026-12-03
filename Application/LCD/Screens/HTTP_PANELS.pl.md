@@ -165,8 +165,7 @@ w dropdownie, takze przed jego zapisem. Po wejsciu i powrocie pozostaje lokalny
 wybor typu oraz poprzednie polozenie listy. Strzalki next/prev sa w edytorze wylaczone.
 Ekran 10 progow nie jest w petli next/prev: 9 → 11 oraz 11 → 9.
 Progi temperatury/RH/PT1000 otwieraja istniejacy LCD_SensorThresholds dla
-wskazanego portu, z przyciskiem Wroc. Zapis i Odrzuc dzialaja jak dotychczas.
-Wroc nie opusci edytora z niezatwierdzonymi zmianami: najpierw Zapisz lub Odrzuc.
+wskazanego portu. Gotowe zatwierdza pole lokalnie, a Wroc zachowuje szkic.
 
 Pozostale porty uzywaja lcd_port_forms.inc i http_lcd_forms.inc/.h. Formularze
 maja wszystkie pola tego samego katalogu co HTTP, w tym checkboxy, listy wyboru
@@ -197,8 +196,7 @@ model, walidacje, typed HTTP_AllSettings oraz dotychczasowy format SD. Bledny
 formularz lub blad SD nie zmienia modelu. Hash wartosci bazowych i kontrola
 typu portu blokuja nadpisanie rownoleglego zapisu HTTP. Checkboxy sa zapisywane
 w zakresie formularza, nazwa pojedynczego portu nie kasuje innych nazw.
-Odczyt HTTP wraca automatycznie do czystego edytora, szkic wymaga Zapisz lub
-Odrzuc. GUI nie wywoluje bezposrednio funkcji modelu ani FatFs.
+Odczyt HTTP aktualizuje czysty edytor. Zmienione pola pozostają w szkicu do zapisu na /set. GUI nie wywoluje bezposrednio funkcji modelu ani FatFs.
 
 Sprawdzone wejście do ustawień portu: na ekranie LCD `/set` wybierz typ
 i od razu dotknij przycisku z numerem portu obok listy typu. Samo otwarcie
@@ -229,14 +227,14 @@ Dla trybu Temperatura oraz Pt1000 panel progow pokazuje jeden wycentrowany
 kafelek temperatury. Tryb Temperatura + RHU zachowuje kafelek wilgotnosci.
 Rodzic przekazuje wariant przez lcdThresholdHumidity, bez odczytu modelu HTTP
 z zadania LCD. Formularz dotyczy portu wybranego w /set: nie ma strzalek
-przelaczania portow. Zachowane sa Wroc, Zapisz i Odrzuc. Ukryta wilgotnosc
+przelaczania portow. Wroc wraca do listy ze szkicem. Ukryta wilgotnosc
 nie jest edytowana ani zerowana podczas zapisu samej temperatury.
 Znacznik braku RH '--%' jest normalizowany do '--- %'; jednostka jest rysowana
 jednokrotnie mala czcionka, takze dla brakujacego pomiaru.
 
 Dziala to dla wszystkich 33 portow i wszystkich dopuszczonych opcji dropdownu.
-Zapisz wewnatrz podstrony zapisuje jej parametry przez wspolny model HTTP/SD,
-ale nie zmienia typu portu. Zapisz w naglowku /set zatwierdza lokalne typy.
+Zapisz w nagłówku /set zapisuje robocze parametry portów, progi, nazwy i typy
+przez wspólny model HTTP/SD. Zapisy są wykonywane kolejno.
 Zapis parametrow wykrywa rownolegla zmiane aktywnego typu przez HTTP.
 Sterowanie wartoscia PWM pozostaje niedostepne dla niezapisanego typu PWM;
 podglad konfiguracji nie moze uruchamiac wyjscia pracujacego w innym trybie.

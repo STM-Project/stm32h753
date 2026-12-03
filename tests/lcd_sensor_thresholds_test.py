@@ -138,22 +138,26 @@ int main(void){
  assert(step(1,400,405)==0&&ui.pressed==-1&&pLcd[205*800+180]==normal);
  assert(step(0,400,405)==0&&ui.editing==-1);
  edit(200,205,"25.5");assert(ui.draft[0].max1==255&&HTTP_SensorSettingsGet(1,0)->max1==0&&ui.dirty);
- assert(click(750,25)==0&&ui.port==1); /* dirty draft blocks changing port */
- assert(click(100,440)==0&&ui.pending);
+ assert(click(100,440)==0&&!saveCalls);
+ assert(click(250,440)==0&&ui.draft[0].max1==255);
+ assert(click(450,25)==LCD_THRESH_BACK && LCD_ThresholdDraftPending(1));
+ assert(LCD_SensorThresholds(2)==0);
+ lcdThresholdPort=2;assert(LCD_SensorThresholds(1)==0&&ui.port==2&&!ui.dirty);
+ assert(LCD_SensorThresholds(2)==0);
+ lcdThresholdPort=1;assert(LCD_SensorThresholds(1)==0&&ui.draft[0].max1==255&&ui.dirty);
  assert(HTTP_SensorSettingsGet(1,0)->max1==0);
- HTTP_SensorLCDService();assert(LCD_SensorThresholds(0)==1);
- assert(HTTP_SensorSettingsGet(1,0)->max1==255&&!ui.dirty);
- edit(580,205,"100.1");assert(ui.draft[1].max1==0&&!ui.dirty);
- edit(580,205,"80.0");assert(ui.draft[1].max1==800&&ui.dirty);
- assert(click(250,440)==0&&ui.draft[1].max1==0&&!ui.dirty);
+ edit(580,205,"100.1");assert(ui.draft[1].max1==0);
  assert(click(80,155)==0&&ui.editing==0);strcpy(keyboardBuffer,"Nowa nazwa");
  assert(click(700,25)==0&&!strcmp(ui.draft[0].name,"Temperatura"));
  edit(80,155,"Pomiar temperatury");
  saveResult=0;
- assert(click(100,440)==0&&ui.pending);HTTP_SensorLCDService();
- assert(LCD_SensorThresholds(0)==0&&saveCalls==2&&ui.dirty&&!strcmp(HTTP_SensorSettingsGet(1,0)->name,"Temperatura"));
- saveResult=1;assert(click(100,440)==0&&ui.pending);HTTP_SensorLCDService();
- assert(LCD_SensorThresholds(0)==1&&saveCalls==3&&!strcmp(HTTP_SensorSettingsGet(1,0)->name,"Pomiar temperatury"));
+ assert(LCD_ThresholdDraftSubmit(1));HTTP_SensorLCDService();
+ assert(HTTP_SensorLCDResult()==SENSOR_LCD_STORAGE_ERROR&&saveCalls==1&&LCD_ThresholdDraftPending(1));
+ saveResult=1;assert(LCD_ThresholdDraftSubmit(1));HTTP_SensorLCDService();
+ assert(HTTP_SensorLCDResult()==SENSOR_LCD_SAVED&&saveCalls==2);
+ LCD_ThresholdDraftSaved(1);
+ assert(LCD_SensorThresholds(2)==0&&LCD_SensorThresholds(1)==0&&!ui.dirty);
+ assert(!strcmp(HTTP_SensorSettingsGet(1,0)->name,"Pomiar temperatury"));
  assert(click(750,25)==0&&ui.port==1);assert(click(570,25)==0&&ui.port==1);
  assert(click(200,205)==0);tick=nativeStartTouch;touch(1,150,350);assert(LCD_SensorThresholds(0)==0&&keyboardCalls>keyboardCreates&&lastShape==0);
  assert(lastKeyEvent==TOUCH_KEYS&&strchr(ui.edit,'q')!=NULL);
@@ -184,11 +188,12 @@ int main(void){
  /* Concurrent HTTP edit must not be silently overwritten by an LCD draft. */
  edit(200,205,"42.5");HttpSensorSettings remote[2]={*HTTP_SensorSettingsGet(1,0),*HTTP_SensorSettingsGet(1,1)};
  remote[0].max1=500;assert(HTTP_SensorSettingsSavePort(1,remote)==1);HTTP_SensorLCDService();
- assert(click(100,440)==0);HTTP_SensorLCDService();assert(LCD_SensorThresholds(0)==0&&ui.dirty);
+ assert(LCD_ThresholdDraftSubmit(1));HTTP_SensorLCDService();assert(HTTP_SensorLCDResult()==SENSOR_LCD_CONFLICT&&ui.dirty);
  assert(HTTP_SensorSettingsGet(1,0)->max1==500&&ui.draft[0].max1==425);
- assert(click(250,440)==0&&ui.draft[0].max1==500&&!ui.dirty);
+ LCD_ThresholdDraftSaved(1); /* Clear the simulated conflict for remaining cases. */
+ assert(LCD_SensorThresholds(2)==0&&LCD_SensorThresholds(1)==0&&ui.draft[0].max1==500&&!ui.dirty);
  /* LCD humidity save uses the same durable representation, reload and HTTP getter. */
- edit(565,205,"75.5");assert(click(100,440)==0);HTTP_SensorLCDService();assert(LCD_SensorThresholds(0)==1);
+ edit(565,205,"75.5");assert(LCD_ThresholdDraftSubmit(1));HTTP_SensorLCDService();assert(HTTP_SensorLCDResult()==SENSOR_LCD_SAVED);LCD_ThresholdDraftSaved(1);
  assert(HTTP_SensorSettingsGet(1,1)->max1==755);
  assert(HTTP_SensorSettingsInit(load,save,NULL)==1);HTTP_SensorLCDService();
  assert(HTTP_SensorSettingsGet(1,1)->max1==755&&HTTP_SensorSettingsGet(1,0)->max1==500);
@@ -199,7 +204,7 @@ int main(void){
  assert(click(750,25)==0&&ui.port==1);assert(click(570,25)==0&&ui.port==1);
  assert(click(580,205)==0&&ui.editing==-1); /* removed humidity field */
  edit(390,205,"26.0");assert(ui.draft[0].max1==260);
- assert(click(100,440)==0);HTTP_SensorLCDService();assert(LCD_SensorThresholds(0)==1);
+ assert(LCD_ThresholdDraftSubmit(1));HTTP_SensorLCDService();assert(HTTP_SensorLCDResult()==SENSOR_LCD_SAVED);LCD_ThresholdDraftSaved(1);
  assert(HTTP_SensorSettingsGet(1,0)->max1==260&&HTTP_SensorSettingsGet(1,1)->max1==755);
  assert(click(450,25)==LCD_THRESH_BACK);
  puts("Threshold page: field validation, keyboard routing, save/cancel, fixed port, single temperature/dual RH cards, shared HTTP/LCD commits, SD errors/reload, conflict protection and display bounds: PASS");

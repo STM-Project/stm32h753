@@ -16,7 +16,7 @@ typedef struct
 {
 	uint32_t serial, revision, hash;
 	int status;
-	unsigned port, mode, names_only, count, pwm;
+	unsigned port, mode, base_mode, names_only, count, pwm;
 	uint16_t instance;
 	const HTTP_SettingPage *page;
 	char values[HTTP_LCD_FORM_FIELDS][HTTP_LCD_FORM_VALUE];
@@ -28,6 +28,7 @@ uint32_t HTTP_LCDFormOpenMode ( unsigned port, unsigned mode, int names_only );
 void HTTP_LCDFormClose ( void );
 int HTTP_LCDFormRead ( HTTP_LCDFormData *out );
 int HTTP_LCDFormSave ( const HTTP_LCDFormData *base, const HTTP_LCDFormData *draft );
+int HTTP_LCDFormSaveResult ( void );
 int HTTP_LCDFormWanted ( void );
 void HTTP_LCDFormService ( uint32_t now );
 /* Pure route lookup, same physical-port -> HTTP-instance map as /set. */

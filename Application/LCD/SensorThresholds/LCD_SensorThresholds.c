@@ -41,9 +41,30 @@ volatile int lcdThresholdResult;
 
 static struct
 {
+	int changed;
+	LCD_SensorThreshold base[2], values[2];
+} thresholds[LCD_THRESHOLD_PORTS];
+
+int LCD_ThresholdDraftPending ( unsigned port )
+{
+	return port >= 1 && port <= LCD_THRESHOLD_PORTS && thresholds[port - 1].changed;
+}
+
+int LCD_ThresholdDraftSubmit ( unsigned port )
+{
+	return LCD_ThresholdDraftPending ( port ) &&
+		   HTTP_SensorLCDSubmit ( port, thresholds[port - 1].base, thresholds[port - 1].values );
+}
+
+void LCD_ThresholdDraftSaved ( unsigned port )
+{
+	thresholds[port - 1].changed = 0;
+}
+
+static struct
+{
 	int initialized, active, font[3], wasDown, armed, editing, previousKey, dirty, keyPadding, keyWidth, keyHeight, pressed;
 	unsigned port, columns;
-	int pending;
 	LCD_SensorThreshold draft[2], base[2];
 	/* Keyboard.c reserves the last TWO bytes for its cursor index. */
 	char edit[64], notice[64];
@@ -241,20 +262,6 @@ static void PressPaint ( int id, int pressed )
 		FieldRect ( id / 8, id % 8, &x, &y, &w, &h );
 		bg = CARD;
 	}
-	else if ( id == 18 )
-	{
-		x = 24;
-		y = 419;
-		w = 176;
-		strcpy ( text, "Zapisz" );
-	}
-	else if ( id == 19 )
-	{
-		x = 216;
-		y = 419;
-		w = 176;
-		strcpy ( text, "Odrzuc" );
-	}
 	else if ( id == 22 )
 	{
 		x = 404;
@@ -343,15 +350,11 @@ static int Draw ( void )
 				return -4;
 		}
 	}
-	Button ( 24, 419, 176, "Zapisz" );
-	Button ( 216, 419, 176, "Odrzuc" );
 	snprintf ( text, sizeof ( text ), "%s", ui.notice );
 	while ( text[0] && LCD_GetWholeStrPxlWidth ( ui.font[0], text, 0, NoConstWidth ) > 358 )
 		text[strlen ( text ) - 1] = 0;
 	Text ( 0, 418, 423, text, WHITE_TEXT );
 	Text ( 0, 418, 447, "Wspolne ustawienia LCD / WWW / SD", GREEN );
-	if ( !TouchRect ( 24, 419, 176, 40, TOUCH_FIRST + 18 ) || !TouchRect ( 216, 419, 176, 40, TOUCH_FIRST + 19 ) )
-		return -4;
 	LCD_Show ();
 	return 0;
 }
@@ -417,7 +420,12 @@ static int EditorClose ( int commit )
 		ui.edit[sizeof ( ui.edit ) - 3] = 0;
 		valid = LCD_SensorThresholdSetField ( &ui.draft[ui.editing / 8], ui.editing / 8, ui.editing % 8, ui.edit );
 		if ( valid )
-			ui.dirty = 1;
+		{
+			unsigned index = ui.port - 1;
+			memcpy ( thresholds[index].base, ui.base, sizeof ui.base );
+			memcpy ( thresholds[index].values, ui.draft, sizeof ui.draft );
+			thresholds[index].changed = ui.dirty = 1;
+		}
 	}
 	KEYBOARD_SetTextRows ( 6 );
 	ui.pressed = -1;
@@ -425,28 +433,24 @@ static int EditorClose ( int commit )
 	ui.previousKey = 0;
 	ui.armed = -1;
 	ui.wasDown = LCD_TOUCH_isPress () == press;
-	snprintf ( ui.notice, sizeof ( ui.notice ), "%s", !commit ? "Edycja anulowana" : valid ? "Zmieniono pole. Nacisnij Zapisz."
+	snprintf ( ui.notice, sizeof ( ui.notice ), "%s", !commit ? "Edycja anulowana" : valid ? "Zmieniono pole lokalnie."
 																						   : "Bledna wartosc - pole bez zmian." );
 	return Draw ();
 }
 static int Reload ( void )
 {
+	if ( LCD_ThresholdDraftPending ( ui.port ) )
+	{
+		memcpy ( ui.base, thresholds[ui.port - 1].base, sizeof ui.base );
+		memcpy ( ui.draft, thresholds[ui.port - 1].values, sizeof ui.draft );
+		ui.dirty = 1;
+		return 1;
+	}
 	if ( !HTTP_SensorLCDRead ( ui.port, ui.base ) )
 		return 0;
 	memcpy ( ui.draft, ui.base, sizeof ui.draft );
 	ui.dirty = 0;
 	return 1;
-}
-static int Save ( void )
-{
-	if ( !HTTP_SensorLCDSubmit ( ui.port, ui.base, ui.draft ) )
-	{
-		snprintf ( ui.notice, sizeof ui.notice, "Model zajety lub jeszcze niedostepny." );
-		return Draw () < 0 ? -4 : 0;
-	}
-	ui.pending = 1;
-	snprintf ( ui.notice, sizeof ui.notice, "Zapisywanie na SD..." );
-	return Draw () < 0 ? -4 : 0;
 }
 int LCD_SensorThresholds ( uint8_t mode )
 {
@@ -482,7 +486,6 @@ int LCD_SensorThresholds ( uint8_t mode )
 		lcdThresholdPort = ui.port;
 		ui.columns = lcdThresholdHumidity ? 2 : 1;
 		ui.initialized = Reload ();
-		ui.dirty = 0;
 		ui.editing = -1;
 		ui.armed = -1;
 		ui.pressed = -1;
@@ -493,22 +496,6 @@ int LCD_SensorThresholds ( uint8_t mode )
 			return result;
 		ui.active = 1;
 		return 0;
-	}
-	if ( ui.pending )
-	{
-		int result = HTTP_SensorLCDResult ();
-		if ( result == SENSOR_LCD_PENDING )
-			return 0;
-		ui.pending = 0;
-		if ( result == SENSOR_LCD_SAVED )
-		{
-			Reload ();
-			snprintf ( ui.notice, sizeof ui.notice, "Zapisano LCD / WWW / SD." );
-			int drawn = Draw ();
-			return drawn < 0 ? drawn : 1;
-		}
-		snprintf ( ui.notice, sizeof ui.notice, "%s", result == SENSOR_LCD_CONFLICT ? "Zmiana z WWW. Odrzuc i edytuj ponownie." : "Blad zapisu SD. Zachowano edycje." );
-		return Draw ();
 	}
 	if ( ui.editing < 0 && !ui.dirty && LCD_TOUCH_isPress () != press )
 	{
@@ -579,13 +566,6 @@ int LCD_SensorThresholds ( uint8_t mode )
 		if ( p.x >= 404 && p.x < 524 )
 			hit = 22;
 	}
-	if ( p.y >= 419 && p.y < 459 )
-	{
-		if ( p.x >= 24 && p.x < 200 )
-			hit = 18;
-		if ( p.x >= 216 && p.x < 392 )
-			hit = 19;
-	}
 	if ( down && !ui.wasDown )
 		ui.armed = hit;
 	PressFeedback ( hit, down );
@@ -597,19 +577,6 @@ int LCD_SensorThresholds ( uint8_t mode )
 		return 0;
 	if ( action < 16 )
 		return EditorOpen ( action );
-	if ( action == 18 )
-		return Save ();
-	if ( action == 19 )
-	{
-		Reload ();
-		snprintf ( ui.notice, sizeof ( ui.notice ), "Odrzucono niezapisane zmiany." );
-		return Draw ();
-	}
-	if ( ui.dirty )
-	{
-		snprintf ( ui.notice, sizeof ( ui.notice ), "Najpierw Zapisz lub Odrzuc." );
-		return Draw ();
-	}
 	if ( action == 22 )
 		return LCD_THRESH_BACK;
 	return 0;

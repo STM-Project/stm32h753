@@ -5,10 +5,77 @@
 #define LCD_FORM_SDRAM
 #endif
 static HTTP_LCDFormData lcdFormBase LCD_FORM_SDRAM, lcdFormDraft LCD_FORM_SDRAM, lcdFormLatest LCD_FORM_SDRAM;
+typedef struct FormDraftEntry
+{
+	struct FormDraftEntry *next;
+	unsigned port, mode, count;
+	const HTTP_SettingPage *page;
+	unsigned char snapshots[];
+} FormDraftEntry;
+static FormDraftEntry *formDrafts;
+#if defined( __arm__ ) || defined( __thumb__ )
+#include "FreeRTOS.h"
+#define FormAlloc pvPortMalloc
+#define FormFree vPortFree
+#else
+#define FormAlloc malloc
+#define FormFree free
+#endif
+
+/* Copy only the fields belonging to the staged form. */
+static size_t FormDataSize ( unsigned count )
+{
+	return offsetof ( HTTP_LCDFormData, values ) + count * HTTP_LCD_FORM_VALUE;
+}
+static FormDraftEntry *FormFindDraft ( unsigned port, unsigned mode, const HTTP_SettingPage *page )
+{
+	for ( FormDraftEntry *entry = formDrafts; entry; entry = entry->next )
+		if ( entry->port == port && entry->mode == mode && entry->page == page )
+			return entry;
+	return NULL;
+}
+static int FormStoreDraft ( void )
+{
+	FormDraftEntry *entry = FormFindDraft ( lcdFormDraft.port, lcdFormDraft.mode, lcdFormDraft.page );
+	size_t size = FormDataSize ( lcdFormDraft.count );
+	if ( !entry )
+	{
+		entry = FormAlloc ( sizeof *entry + 2 * size );
+		if ( !entry )
+			return 0;
+		entry->port = lcdFormDraft.port;
+		entry->mode = lcdFormDraft.mode;
+		entry->count = lcdFormDraft.count;
+		entry->page = lcdFormDraft.page;
+		entry->next = formDrafts;
+		formDrafts = entry;
+	}
+	memcpy ( entry->snapshots, &lcdFormBase, size );
+	memcpy ( entry->snapshots + size, &lcdFormDraft, size );
+	edit.saved = edit.saveError = 0;
+	return 1;
+}
+static void FormLoadDraft ( const FormDraftEntry *entry )
+{
+	size_t size = FormDataSize ( entry->count );
+	memcpy ( &lcdFormBase, entry->snapshots, size );
+	memcpy ( &lcdFormDraft, entry->snapshots + size, size );
+}
+static int FormSubmitDraft ( void )
+{
+	FormLoadDraft ( formDrafts );
+	return HTTP_LCDFormSave ( &lcdFormBase, &lcdFormDraft );
+}
+static void FormRemoveSavedDraft ( void )
+{
+	FormDraftEntry *entry = formDrafts;
+	formDrafts = entry->next;
+	FormFree ( entry );
+}
 static struct
 {
 	int nativeActive, nativePrevious, nativePressed, directName, nameDone;
-	int active, dirty, pending, scroll, startScroll, startY, wasDown, armed, moved, drag, editing, selection, upper, polish, keyPressed;
+	int active, dirty, scroll, startScroll, startY, wasDown, armed, moved, drag, editing, selection, upper, polish, keyPressed;
 	uint32_t serial, sample;
 	char text[HTTP_LCD_FORM_VALUE], notice[96];
 } lcdForm;
@@ -335,11 +402,12 @@ static void FormHeader ( void )
 	else
 		snprintf ( title, sizeof title, "%s . port %u", lcdFormDraft.page ? lcdFormDraft.page->title : "Wczytywanie", lcdFormDraft.port );
 	Text ( W, TOP, ui.font[1], 164, 22, 264, title, WHITE );
-	FormButton ( 436, 120, lcdForm.editing >= 0 ? ( lcdForm.selection >= 0 ? "Poczatek" : "Wyczysc" ) : "Odrzuc", lcdForm.armed == -11, lcdForm.editing >= 0 && lcdForm.selection < 0 && !lcdForm.nativeActive );
-	FormButton ( 588, 136, lcdForm.editing >= 0 ? "Gotowe" : FormLoading () ? "Wczytuje..."
-														 : lcdForm.pending	? "Zapis..."
-																			: "Zapisz",
-				 lcdForm.armed == -12, 0 );
+	if ( lcdForm.editing >= 0 )
+	{
+		FormButton ( 436, 120, lcdForm.selection >= 0 ? "Poczatek" : "Wyczysc", lcdForm.armed == -11,
+					 lcdForm.selection < 0 && !lcdForm.nativeActive );
+		FormButton ( 588, 136, "Gotowe", lcdForm.armed == -12, 0 );
+	}
 	LCD_DisplayBuff ( 0, 0, W, TOP, pLcd + SCRATCH );
 	Rect ( W, 0, 0, W, 40, BG );
 	Text ( W, 40, ui.font[0], 36, 12, 690, lcdForm.notice, GREEN );
@@ -619,7 +687,10 @@ static void FormPaint ( void )
 static int FormOpen ( unsigned port, int names )
 {
 	unsigned mode = names ? ui.data.ports[port - 1].mode : ShownMode ( port );
-	uint32_t serial = names ? 1 : HTTP_LCDFormOpenMode ( port, mode, names );
+	uint16_t instance = 0;
+	const HTTP_SettingPage *page = HTTP_LCDFormRoute ( port, mode, names, &instance );
+	FormDraftEntry *entry = names ? NULL : FormFindDraft ( port, mode, page );
+	uint32_t serial = names || entry ? 1 : HTTP_LCDFormOpenMode ( port, mode, names );
 	if ( !serial )
 		return 0;
 	memset ( &lcdForm, 0, sizeof lcdForm );
@@ -638,7 +709,8 @@ static int FormOpen ( unsigned port, int names )
 	lcdFormDraft.port = port;
 	lcdFormDraft.mode = mode;
 	lcdFormDraft.names_only = !!names;
-	lcdFormDraft.page = HTTP_LCDFormRoute ( port, lcdFormDraft.mode, names, &lcdFormDraft.instance );
+	lcdFormDraft.page = page;
+	lcdFormDraft.instance = instance;
 	if ( lcdFormDraft.page )
 	{
 		if ( !strcmp ( lcdFormDraft.page->route, "/set" ) )
@@ -659,6 +731,15 @@ static int FormOpen ( unsigned port, int names )
 		snprintf ( lcdForm.text, sizeof lcdForm.text, "%s", ShownName ( port ) );
 		snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Gotowe: powrot. Zapis nazwy na glownym /set." );
 		FormNativeDraw ();
+		return 1;
+	}
+	if ( entry )
+	{
+		FormLoadDraft ( entry );
+		lcdForm.serial = lcdFormBase.serial;
+		lcdForm.dirty = 1;
+		snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Robocze ustawienia. Zapis na glownym /set." );
+		FormDraw ();
 		return 1;
 	}
 	/* Show the actual schema immediately, with placeholders until the owner
@@ -708,7 +789,7 @@ static void FormFinishEdit ( int commit )
 	}
 	lcdForm.editing = -1;
 	lcdForm.selection = -1;
-	snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Zmieniono lokalnie. Nacisnij Zapisz." );
+	snprintf ( lcdForm.notice, sizeof lcdForm.notice, commit ? "Zmieniono lokalnie." : "Edycja anulowana." );
 	FormDraw ();
 }
 /* Native text editing owns its complete touch cycle, just like the sensor
@@ -744,9 +825,9 @@ static void FormNativeUpdate ( int down, uint16_t event, XY_Touch_Struct positio
 	{
 		if ( position.x >= 36 && position.x < 144 )
 			hit = -10;
-		else if ( position.x >= 436 && position.x < 556 )
+		else if ( lcdForm.editing >= 0 && position.x >= 436 && position.x < 556 )
 			hit = -11;
-		else if ( position.x >= 588 && position.x < 724 )
+		else if ( lcdForm.editing >= 0 && position.x >= 588 && position.x < 724 )
 			hit = -12;
 	}
 	if ( down && !lcdForm.wasDown )
@@ -781,7 +862,7 @@ static int FormUpdate ( void )
 	}
 	int latest_valid = 0;
 	uint32_t now = HAL_GetTick ();
-	if ( lcdForm.pending || lcdFormBase.serial != lcdForm.serial || (uint32_t) ( now - lcdForm.sample ) >= 250 )
+	if ( !lcdForm.dirty && ( lcdFormBase.serial != lcdForm.serial || (uint32_t) ( now - lcdForm.sample ) >= 250 ) )
 	{
 		lcdForm.sample = now;
 		latest_valid = HTTP_LCDFormRead ( &lcdFormLatest );
@@ -791,20 +872,10 @@ static int FormUpdate ( void )
 
 	if ( latest_valid && lcdFormLatest.serial == lcdForm.serial )
 	{
-		if ( lcdForm.pending && lcdFormLatest.status != LCD_FORM_BUSY )
-		{
-			lcdForm.pending = 0;
-			if ( lcdFormLatest.status == LCD_FORM_SAVED )
-				lcdForm.dirty = 0;
-			snprintf ( lcdForm.notice, sizeof lcdForm.notice, "%s", lcdFormLatest.status == LCD_FORM_SAVED ? ( FormModePending () ? "Zapisano parametry. Typ: Zapisz w /set." : "Zapisano LCD / HTTP / SD." ) : lcdFormLatest.status == LCD_FORM_CONFLICT ? "Zmiana HTTP. Odrzuc, Wroc i otworz ustawienia ponownie."
-																																	   : lcdFormLatest.status == LCD_FORM_SD_ERROR	 ? "Blad SD. Zachowano edycje."
-																																													 : "Bledna wartosc. Sprawdz zakres i format jak w HTTP." );
-			FormHeader ();
-		}
-		if ( !lcdForm.dirty && !lcdForm.pending && lcdForm.editing < 0 && ( lcdFormBase.serial != lcdFormLatest.serial || lcdFormBase.hash != lcdFormLatest.hash || lcdFormBase.pwm != lcdFormLatest.pwm ) )
+		if ( !lcdForm.dirty && lcdForm.editing < 0 && ( lcdFormBase.serial != lcdFormLatest.serial || lcdFormBase.hash != lcdFormLatest.hash || lcdFormBase.pwm != lcdFormLatest.pwm ) )
 		{
 			if ( lcdFormBase.serial != lcdFormLatest.serial )
-				snprintf ( lcdForm.notice, sizeof lcdForm.notice, "%s", lcdFormLatest.status == LCD_FORM_INVALID || !lcdFormLatest.page || !lcdFormLatest.count ? "Nie odczytano ustawien. Nacisnij Wroc i ponow." : FormModePending () ? "Parametry: Zapisz tutaj. Typ portu: Zapisz w /set." : "Dotknij pola, edytuj, potem Zapisz. Wspolne dane HTTP / SD." );
+				snprintf ( lcdForm.notice, sizeof lcdForm.notice, "%s", lcdFormLatest.status == LCD_FORM_INVALID || !lcdFormLatest.page || !lcdFormLatest.count ? "Nie odczytano ustawien. Nacisnij Wroc i ponow." : "Dotknij pola. Zapis na glownym /set." );
 			lcdFormBase = lcdFormLatest;
 			lcdFormDraft = lcdFormLatest;
 			FormDraw ();
@@ -822,9 +893,9 @@ static int FormUpdate ( void )
 	{
 		if ( position.x >= 36 && position.x < 144 )
 			hit = -10;
-		if ( position.x >= 436 && position.x < 556 )
+		if ( lcdForm.editing >= 0 && position.x >= 436 && position.x < 556 )
 			hit = -11;
-		if ( position.x >= 588 && position.x < 724 )
+		if ( lcdForm.editing >= 0 && position.x >= 588 && position.x < 724 )
 			hit = -12;
 	}
 	if ( !lcdForm.nativeActive && position.y >= TOP && position.y < TOP + VIEW && position.x >= 24 && position.x < 760 )
@@ -897,15 +968,15 @@ static int FormUpdate ( void )
 	if ( down || action == -1 )
 		return 0;
 	lcdForm.armed = -1;
-	if ( lcdForm.pending || ( FormLoading () && action != -10 ) )
+	if ( FormLoading () && action != -10 )
 		return 0;
 	if ( action == -10 )
 	{
 		if ( lcdForm.editing >= 0 )
 			FormFinishEdit ( 0 );
-		else if ( lcdForm.dirty )
+		else if ( lcdForm.dirty && !FormStoreDraft () )
 		{
-			snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Najpierw Zapisz lub Odrzuc." );
+			snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Brak pamieci na robocze ustawienia." );
 			FormDraw ();
 		}
 		else
@@ -925,25 +996,9 @@ static int FormUpdate ( void )
 				lcdForm.text[0] = 0;
 			FormPaint ();
 		}
-		else if ( lcdFormLatest.serial == lcdForm.serial )
-		{
-			lcdFormBase = lcdFormDraft = lcdFormLatest;
-			lcdForm.dirty = 0;
-			snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Odczytano aktualne ustawienia HTTP." );
-			FormDraw ();
-		}
 	}
-	else if ( action == -12 )
-	{
-		if ( lcdForm.editing >= 0 )
-			FormFinishEdit ( 1 );
-		else if ( lcdForm.dirty && HTTP_LCDFormSave ( &lcdFormBase, &lcdFormDraft ) )
-		{
-			lcdForm.pending = 1;
-			snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Zapisuje na karcie SD..." );
-			FormHeader ();
-		}
-	}
+	else if ( action == -12 && lcdForm.editing >= 0 )
+		FormFinishEdit ( 1 );
 	else if ( lcdForm.editing >= 0 && lcdForm.selection >= 0 )
 	{
 		if ( (unsigned) action < FormOptionCount ( FormField ( (unsigned) lcdForm.editing ) ) )
@@ -1014,7 +1069,7 @@ static int FormUpdate ( void )
 			lcdForm.selection = field->kind == HTTP_SETTING_SELECT ? 0 : -1;
 		}
 		lcdForm.editing = action;
-		snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Edytuj lokalnie, potem Gotowe i Zapisz." );
+		snprintf ( lcdForm.notice, sizeof lcdForm.notice, "Gotowe zatwierdza wpis lokalnie." );
 		FormPaint ();
 	}
 	return 0;

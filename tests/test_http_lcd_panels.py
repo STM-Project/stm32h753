@@ -181,6 +181,21 @@ int main(void){
  RelayStates unchanged=*RELAY_GetStates();draft_form.pwm=54;
  assert(HTTP_LCDFormSave(&base_form,&draft_form));HTTP_LCDFormService(15001);assert(HTTP_LCDFormRead(&read_form)&&read_form.status==LCD_FORM_CONFLICT);
  assert(!memcmp(&unchanged,RELAY_GetStates(),sizeof unchanged));HTTP_LCDFormClose();
+ /* A closed editor can be saved later without reverting unrelated HTTP edits. */
+ modes[27]=HTTP_MODE_TIMER;
+ assert(HTTP_LCDFormOpen(28,0));HTTP_LCDFormService(16000);assert(HTTP_LCDFormRead(&base_form));
+ draft_form=base_form;strcpy(draft_form.values[0],"10:15:00");HTTP_LCDFormClose();
+ assert(strcmp(HTTP_SettingsGet(base_form.page,base_form.instance,&base_form.page->fields[0]),"10:15:00"));
+ assert(HTTP_LCDFormOpen(28,0));HTTP_LCDFormService(16001);assert(HTTP_LCDFormRead(&read_form));
+ static HTTP_LCDFormData other_form;other_form=read_form;strcpy(other_form.values[4],"19:45:00");
+ assert(HTTP_LCDFormSave(&read_form,&other_form));HTTP_LCDFormService(16002);HTTP_LCDFormClose();
+ assert(HTTP_LCDFormSave(&base_form,&draft_form)&&HTTP_LCDFormSaveResult()==LCD_FORM_BUSY);
+ HTTP_LCDFormService(16003);assert(HTTP_LCDFormSaveResult()==LCD_FORM_SAVED);
+ assert(!strcmp(HTTP_SettingsGet(base_form.page,base_form.instance,&base_form.page->fields[0]),"10:15:00"));
+ assert(!strcmp(HTTP_SettingsGet(base_form.page,base_form.instance,&base_form.page->fields[4]),"19:45:00"));
+ strcpy(draft_form.values[0],"12:30:00");
+ assert(HTTP_LCDFormSave(&base_form,&draft_form));HTTP_LCDFormService(16004);
+ assert(HTTP_LCDFormSaveResult()==LCD_FORM_CONFLICT);
  puts("PASS: all port dropdown drafts open without mode writes; preview settings save independently; concurrent mode changes conflict; preview PWM never drives a relay.");
  assert(HTTP_SettingsModelInit(load,save,NULL)==1);
  uint16_t saved_instance=0;const HTTP_SettingPage*saved_adc=HTTP_SettingsCatalogFind("/nap001",&saved_instance);
