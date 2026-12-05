@@ -772,7 +772,7 @@ static int G510_SmsSender(const char *header, char sender[17])
 	return authorized;
 }
 
-/* Return the port only for the exact read form, e.g. "111 Rh12". */
+/* Read one complete port number before ignoring any suffix. */
 static unsigned G510_SmsPort(const char *text, const char *prefix, unsigned limit)
 {
 	size_t length = strlen(prefix);
@@ -784,7 +784,9 @@ static unsigned G510_SmsPort(const char *text, const char *prefix, unsigned limi
 	unsigned port = (unsigned)(*text++ - '0');
 	if (*text >= '0' && *text <= '9')
 		port = port * 10U + (unsigned)(*text++ - '0');
-	return !*text && port <= limit ? port : 0;
+	if (*text >= '0' && *text <= '9')
+		return 0;
+	return port <= limit ? port : 0;
 }
 
 static void G510_FormatTenths(char out[9], int16_t value)
@@ -884,8 +886,10 @@ static void G510_HandleSmsCommand(const char *header, const char *body)
 	}
 	if (port)
 		G510_SmsThresholds(sender, port, humidity);
-	else if (!strcmp(body, "111 Rap") || !strcmp(body, "111 RapTe"))
-		G510_SmsReport(sender, !strcmp(body, "111 RapTe"));
+	else if (!strncmp(body, "111 RapTe", sizeof "111 RapTe" - 1U))
+		G510_SmsReport(sender, 1);
+	else if (!strncmp(body, "111 Rap", sizeof "111 Rap" - 1U))
+		G510_SmsReport(sender, 0);
 	else
 		GSM_G510_QueueSms(sender, "Polecenie niedostepne w H7.", 0);
 }
