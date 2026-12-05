@@ -6,8 +6,8 @@
 #include <string.h>
 
 /* USART1 is initialized by CubeMX: PB14 TX, PB15 RX, 115200 8N1.
- * Call GSM_G510_Start(&huart1) after UART and scheduler startup.
- * PD11 drives the supply-enable circuit, active high by default.
+ * Pass the preconfigured GPIO output for the supply-enable circuit.
+ * The supply enable is active high by default.
  */
 #define G510_POWER_ON_LEVEL GPIO_PIN_SET
 #define G510_QUEUE_LENGTH 4
@@ -50,17 +50,16 @@ static uint8_t gsmQueueStorage[G510_QUEUE_LENGTH * sizeof(G510Request)]
 	__attribute__((aligned(portBYTE_ALIGNMENT)));
 static int gsmStarted;
 
-static void G510_EnablePower(void)
+static struct
 {
-	__HAL_RCC_GPIOD_CLK_ENABLE();
-	GPIO_InitTypeDef gpio = {
-		.Pin = GPIO_PIN_11,
-		.Mode = GPIO_MODE_OUTPUT_PP,
-		.Pull = GPIO_NOPULL,
-		.Speed = GPIO_SPEED_FREQ_LOW
-	};
-	HAL_GPIO_WritePin(GPIOD, GPIO_PIN_11, G510_POWER_ON_LEVEL);
-	HAL_GPIO_Init(GPIOD, &gpio);
+	UART_HandleTypeDef *uart;
+	GPIO_TypeDef *power_port;
+	uint16_t power_pin;
+} gsmConfig;
+
+static void G510_EnablePower(GPIO_TypeDef *port, uint16_t pin)
+{
+	HAL_GPIO_WritePin(port, pin, G510_POWER_ON_LEVEL);
 }
 
 /* Read short, bounded UART intervals. The parser is shared by idle polling
@@ -240,12 +239,13 @@ static int G510_ProcessRequest(UART_HandleTypeDef *uart, G510Parser *parser,
 
 static void G510_Task(void *argument)
 {
-	UART_HandleTypeDef *uart = argument;
+	(void)argument;
+	UART_HandleTypeDef *uart = gsmConfig.uart;
 	G510Parser parser = { 0 };
 	G510Request request;
 	uint32_t last_poll = HAL_GetTick() - G510_REGISTRATION_PERIOD;
 	int initialized = 0;
-	G510_EnablePower();
+	G510_EnablePower(gsmConfig.power_port, gsmConfig.power_pin);
 	vTaskDelay(pdMS_TO_TICKS(500));
 
 	for (;;)
@@ -284,9 +284,10 @@ static void G510_Task(void *argument)
 	}
 }
 
-BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart)
+BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart, GPIO_TypeDef *power_port, uint16_t power_pin)
 {
-	if (!uart || uart->Instance != USART1 ||
+	if (!power_port || !power_pin || (power_pin & (power_pin - 1U)) ||
+	    !uart || uart->Instance != USART1 ||
 	    HAL_UART_GetState(uart) != HAL_UART_STATE_READY)
 		return pdFAIL;
 	if (gsmStarted)
@@ -296,7 +297,10 @@ BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart)
 		                             gsmQueueStorage, &gsmQueueControl);
 	if (!gsmQueue)
 		return pdFAIL;
-	BaseType_t result = xTaskCreate(G510_Task, "GSM G510", 1536, uart,
+	gsmConfig.uart = uart;
+	gsmConfig.power_port = power_port;
+	gsmConfig.power_pin = power_pin;
+	BaseType_t result = xTaskCreate(G510_Task, "GSM G510", 1536, NULL,
 	                               tskIDLE_PRIORITY + 1U, &gsmTask);
 	gsmStarted = result == pdPASS;
 	return result;

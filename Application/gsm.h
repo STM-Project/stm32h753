@@ -12,10 +12,10 @@ extern "C" {
 
 enum { G510_OK = 0, G510_ERROR = -1, G510_TIMEOUT = -2, G510_IO_ERROR = -3 };
 
-/* Start from task context after CubeMX initializes USART1.
+/* Start from task context after CubeMX initializes USART1 and the PWR GPIO output.
  * Returns pdPASS when the task was created or is already running.
  */
-BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart);
+BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart, GPIO_TypeDef *power_port, uint16_t power_pin);
 /* Queue calls copy their inputs. pdPASS confirms enqueueing.
  * GSM_G510_OnResult reports completion with the supplied tag.
  */
