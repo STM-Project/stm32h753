@@ -43,7 +43,8 @@ typedef struct
 	char sms_header[G510_LINE_MAX];
 	size_t length;
 	uint32_t sms_started;
-	int overflow, pending_sms, sim_ready, registered;
+	int overflow, pending_sms, sim_ready;
+	int registration_denied, ceer_pending;
 } G510Parser;
 
 enum G510Event { G510_NO_EVENT, G510_LINE, G510_PROMPT, G510_UART_ERROR };
@@ -219,7 +220,7 @@ static void G510_LogLine(const char *line)
 	static const char *const prefixes[] = {
 		"+CPIN:", "+CREG:", "+COPS:", "+CSQ:", "+CCLK:",
 		"+CMGS:", "+CMTI:", "+CNMI:", "+CPMS:", "+CDS:", "+CLIP:", "+CUSD:",
-		"+CME ERROR:", "+CMS ERROR:",
+		"+CEER:", "+CME ERROR:", "+CMS ERROR:",
 		"+MIPCALL:", "+MIPOPEN:", "+MIPSEND:", "+MIPCLOSE:", "+MIPSTAT:",
 		"OK", "ERROR", "RING", "NO CARRIER", "BUSY", "NO ANSWER", "SIM READY"
 	};
@@ -344,7 +345,9 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 		if (sscanf(parser->line, "+CREG: %u , %u", &mode, &status) != 2 &&
 		    sscanf(parser->line, "+CREG: %u", &status) != 1)
 			status = 0;
-		parser->registered = status == 1U || status == 5U;
+		if (status == 3U && !parser->registration_denied)
+			parser->ceer_pending = 1;
+		parser->registration_denied = status == 3U;
 		const char *state = status == 1U ? "siec macierzysta" : status == 5U ? "roaming" :
 		                    status == 2U ? "szukanie sieci" : status == 3U ? "odmowa rejestracji" :
 		                    status == 0U ? "niezarejestrowany" : "nieznany stan";
@@ -425,10 +428,10 @@ static int G510_Init(UART_HandleTypeDef *uart, G510Parser *parser)
 	 * leave SIM PIN entry to an explicit command from the application.
 	 */
 	static const char *const required[] = {
-		"AT", "ATE0", "AT+CPIN?", "AT+CREG?", "AT+CMGF=1",
+		"AT", "ATE0", "AT+CPIN?", "AT+CMGF=1",
 		"AT+CNMI=2,2,0,1", "AT+CLIP=1"
 	};
-	parser->sim_ready = parser->registered = 0;
+	parser->sim_ready = 0;
 	for (unsigned i = 0; i < sizeof required / sizeof required[0]; ++i)
 	{
 		const char *command = required[i];
@@ -440,8 +443,6 @@ static int G510_Init(UART_HandleTypeDef *uart, G510Parser *parser)
 			DbgDma(1, "\r\n[GSM] Czekam na gotowosc SIM. Sprawdz odpowiedz CPIN.");
 			return G510_ERROR;
 		}
-		if (!strcmp(command, "AT+CREG?") && !parser->registered)
-			return G510_ERROR;
 	}
 	static const char *const optional[] = {
 		"AT+COPS?", "AT+CNUM", "AT+CSMP=49,167", "AT+CSQ", "AT+CCLK?"
@@ -518,7 +519,16 @@ static void G510_Task(void *argument)
 			memset(&parser, 0, sizeof parser);
 			initialized = 0;
 		}
-		if (xQueueReceive(gsmQueue, &request, 0) == pdPASS)
+		if (parser.ceer_pending)
+		{
+			parser.ceer_pending = 0;
+			DbgDma(1, "\r\n[GSM] Odmowa rejestracji, sprawdzam AT+CEER");
+			int result = G510_Exchange(uart, &parser, "AT+CEER", NULL, 0,
+			                           G510_INIT_TIMEOUT, "+CEER:");
+			if (result != G510_OK)
+				DbgVarDma(1, 120, "\r\n[GSM] CEER: brak raportu, wynik=%d", result);
+		}
+		else if (xQueueReceive(gsmQueue, &request, 0) == pdPASS)
 		{
 			int result = G510_ProcessRequest(uart, &parser, &request);
 			if (result == G510_IO_ERROR || result == G510_TIMEOUT)
@@ -533,17 +543,12 @@ static void G510_Task(void *argument)
 		{
 			if (!initialized)
 			{
-				DbgDma(1, "\r\n[GSM] Inicjalizacja: AT, SIM, rejestracja, konfiguracja SMS");
+				DbgDma(1, "\r\n[GSM] Inicjalizacja: AT, SIM, konfiguracja SMS");
 				initialized = G510_Init(uart, &parser) == G510_OK;
-				DbgDma(1, initialized ? "\r\n[GSM] Zarejestrowany, odbior SMS gotowy" : "\r\n[GSM] Inicjalizacja oczekuje, ponowie probe");
+				DbgDma(1, initialized ? "\r\n[GSM] Modem skonfigurowany, sprawdzam rejestracje" : "\r\n[GSM] Inicjalizacja oczekuje, ponowie probe");
 			}
-			else
-			{
-				int result = G510_Exchange(uart, &parser, "AT+CREG?", NULL, 0, G510_INIT_TIMEOUT, NULL);
-				if (result == G510_OK)
-					result = G510_Exchange(uart, &parser, "AT+CSQ", NULL, 0, G510_INIT_TIMEOUT, NULL);
-				initialized = result == G510_OK && parser.registered;
-			}
+			if (initialized)
+				G510_Exchange(uart, &parser, "AT+CREG?", NULL, 0, G510_INIT_TIMEOUT, NULL);
 			last_poll = HAL_GetTick();
 		}
 		else
