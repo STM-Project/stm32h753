@@ -2,6 +2,9 @@
 #include "queue.h"
 #include "task.h"
 #include "_debug.h"
+#include "http_sensor_lcd.h"
+#include "http_lcd_panels.h"
+#include "wwwPages.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -49,6 +52,9 @@ static StaticQueue_t gsmQueueControl;
 static uint8_t gsmQueueStorage[G510_QUEUE_LENGTH * sizeof(G510Request)]
 	__attribute__((aligned(portBYTE_ALIGNMENT)));
 static int gsmStarted;
+static char gsmSmsNumber[17];
+
+static void G510_HandleSmsCommand(const char *header, const char *body);
 
 static struct
 {
@@ -56,6 +62,50 @@ static struct
 	GPIO_TypeDef *power_port;
 	uint16_t power_pin;
 } gsmConfig;
+
+static void G510_LogText(const char *label, const char *text, size_t length)
+{
+	/* Keep record boundaries even when incoming SMS contains control bytes. */
+	do
+	{
+		char part[121];
+		size_t count = length < sizeof part - 1U ? length : sizeof part - 1U;
+		for (size_t i = 0; i < count; ++i)
+		{
+			unsigned char byte = (unsigned char)text[i];
+			part[i] = byte < 32U || byte == 127U ? ' ' : (char)byte;
+		}
+		part[count] = 0;
+		DbgVarDma(1, 180, "\r\n[GSM] %s: %s", label, part);
+		text += count;
+		length -= count;
+	} while (length);
+}
+
+static void G510_LogLine(const char *line)
+{
+	/* Log modem state and protocol events. Arbitrary command echoes and
+	 * TCP payloads may contain credentials, so log their length only.
+	 */
+	static const char *const prefixes[] = {
+		"+CPIN:", "+CREG:", "+COPS:", "+CSQ:", "+CCLK:",
+		"+CMGS:", "+CMTI:", "+CDS:", "+CLIP:", "+CUSD:",
+		"+CME ERROR:", "+CMS ERROR:",
+		"+MIPCALL:", "+MIPOPEN:", "+MIPSEND:", "+MIPCLOSE:", "+MIPSTAT:",
+		"OK", "ERROR", "RING", "NO CARRIER", "BUSY", "NO ANSWER", "SIM READY"
+	};
+	for (unsigned i = 0; i < sizeof prefixes / sizeof prefixes[0]; ++i)
+	{
+		const char *prefix = prefixes[i];
+		if ((prefix[0] == '+' && !strncmp(line, prefix, strlen(prefix))) ||
+		    !strcmp(line, prefix))
+		{
+			G510_LogText("RX", line, strlen(line));
+			return;
+		}
+	}
+	DbgVarDma(1, 96, "\r\n[GSM] RX: %u bajtow danych modemu", (unsigned)strlen(line));
+}
 
 static void G510_EnablePower(GPIO_TypeDef *port, uint16_t pin)
 {
@@ -76,6 +126,8 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 	}
 	if (status != HAL_OK)
 	{
+		DbgVarDma(1, 112, "\r\n[GSM] USART1 RX: HAL=%u blad=0x%08X",
+		          (unsigned)status, (unsigned)HAL_UART_GetError(uart));
 		__HAL_UART_CLEAR_OREFLAG(uart);
 		parser->length = 0;
 		parser->overflow = 1;
@@ -110,6 +162,9 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 		parser->pending_sms = 0;
 		if ((uint32_t)(HAL_GetTick() - parser->sms_started) <= 2000U)
 		{
+			G510_LogText("SMS naglowek", parser->sms_header, strlen(parser->sms_header));
+			G510_LogText("SMS odebrany", parser->line, strlen(parser->line));
+			G510_HandleSmsCommand(parser->sms_header, parser->line);
 			GSM_G510_OnSms(parser->sms_header, parser->line);
 			return G510_NO_EVENT;
 		}
@@ -136,6 +191,10 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 		    sscanf(parser->line, "+CREG: %u", &status) != 1)
 			status = 0;
 		parser->registered = status == 1U || status == 5U;
+		const char *state = status == 1U ? "siec macierzysta" : status == 5U ? "roaming" :
+		                    status == 2U ? "szukanie sieci" : status == 3U ? "odmowa rejestracji" :
+		                    status == 0U ? "niezarejestrowany" : "nieznany stan";
+		DbgVarDma(1, 120, "\r\n[GSM] Rejestracja (%u): %s", status, state);
 	}
 	return G510_LINE;
 }
@@ -148,8 +207,18 @@ static int G510_Exchange(UART_HandleTypeDef *uart, G510Parser *parser, const cha
 	int count = snprintf(wire, sizeof wire, "%s\r", command);
 	if (count < 1 || (size_t)count >= sizeof wire)
 		return G510_ERROR;
+	size_t name_length = strcspn(command, "=?; 0123456789");
+	char name[32];
+	if (name_length >= sizeof name)
+		name_length = sizeof name - 1U;
+	memcpy(name, command, name_length);
+	name[name_length] = 0;
+	DbgVarDma(1, 96, "\r\n[GSM] TX AT: %s%s", name, command[name_length] == '?' ? "?" : "");
 	if (HAL_UART_Transmit(uart, (const uint8_t *)wire, (uint16_t)count, 200) != HAL_OK)
+	{
+		DbgDma(1, "\r\n[GSM] USART1 TX: blad wysylania komendy");
 		return G510_IO_ERROR;
+	}
 
 	int waiting_prompt = length != 0;
 	int ack = 0, expected = expected_prefix == NULL;
@@ -161,8 +230,12 @@ static int G510_Exchange(UART_HandleTypeDef *uart, G510Parser *parser, const cha
 			return G510_IO_ERROR;
 		if (event == G510_PROMPT)
 		{
+			DbgVarDma(1, 96, "\r\n[GSM] %s: otrzymano >, wysylam %u B", name, (unsigned)length);
 			if (HAL_UART_Transmit(uart, payload, (uint16_t)length, 500) != HAL_OK)
+			{
+				DbgDma(1, "\r\n[GSM] USART1 TX: blad wysylania danych");
 				return G510_IO_ERROR;
+			}
 			waiting_prompt = 0;
 		}
 		if (event != G510_LINE)
@@ -170,6 +243,7 @@ static int G510_Exchange(UART_HandleTypeDef *uart, G510Parser *parser, const cha
 		/* Do not forward echoes of SIM PIN and GPRS credentials. */
 		if (!strcmp(parser->line, command))
 			continue;
+		G510_LogLine(parser->line);
 		GSM_G510_OnLine(parser->line);
 		if (!strcmp(parser->line, "ERROR") || !strncmp(parser->line, "+CME ERROR:", 11) ||
 		    !strncmp(parser->line, "+CMS ERROR:", 11) ||
@@ -187,6 +261,7 @@ static int G510_Exchange(UART_HandleTypeDef *uart, G510Parser *parser, const cha
 		if (ack && expected)
 			return G510_OK;
 	}
+	DbgVarDma(1, 96, "\r\n[GSM] %s: timeout po %u ms", name, (unsigned)timeout_ms);
 	return G510_TIMEOUT;
 }
 
@@ -206,8 +281,12 @@ static int G510_Init(UART_HandleTypeDef *uart, G510Parser *parser)
 		int result = G510_Exchange(uart, parser, command, NULL, 0, G510_INIT_TIMEOUT, NULL);
 		if (result != G510_OK)
 			return result;
-		if ((!strcmp(command, "AT+CPIN?") && !parser->sim_ready) ||
-		    (!strcmp(command, "AT+CREG?") && !parser->registered))
+		if (!strcmp(command, "AT+CPIN?") && !parser->sim_ready)
+		{
+			DbgDma(1, "\r\n[GSM] Czekam na gotowosc SIM. Sprawdz odpowiedz CPIN.");
+			return G510_ERROR;
+		}
+		if (!strcmp(command, "AT+CREG?") && !parser->registered)
 			return G510_ERROR;
 	}
 	static const char *const optional[] = {
@@ -223,6 +302,7 @@ static int G510_ProcessRequest(UART_HandleTypeDef *uart, G510Parser *parser,
 {
 	if (request->kind == G510_GPRS_ACTIVATE)
 	{
+		DbgDma(1, "\r\n[GSM] GPRS: aktywacja sesji, czekam na +MIPCALL");
 		int result = G510_Exchange(uart, parser, request->command, NULL, 0,
 		                           request->timeout_ms, "+MIPCALL:");
 		if (result != G510_OK)
@@ -245,7 +325,10 @@ static void G510_Task(void *argument)
 	G510Request request;
 	uint32_t last_poll = HAL_GetTick() - G510_REGISTRATION_PERIOD;
 	int initialized = 0;
+	DbgVarDma(1, 144, "\r\n[GSM] Start G510: USART1 %u b/s, PWR maska=0x%04X, stan=%u",
+	          (unsigned)uart->Init.BaudRate, (unsigned)gsmConfig.power_pin, (unsigned)G510_POWER_ON_LEVEL);
 	G510_EnablePower(gsmConfig.power_port, gsmConfig.power_pin);
+	DbgDma(1, "\r\n[GSM] PWR wlaczone, czekam 500 ms");
 	vTaskDelay(pdMS_TO_TICKS(500));
 
 	for (;;)
@@ -255,14 +338,19 @@ static void G510_Task(void *argument)
 			int result = G510_ProcessRequest(uart, &parser, &request);
 			if (result == G510_IO_ERROR || result == G510_TIMEOUT)
 				initialized = 0;
+			const char *kind = !strncmp(request.command, "AT+CMGS=", 8) ? "SMS wysylka" :
+			                   !strncmp(request.command, "AT+MIP", 6) ? "GPRS" : "AT";
+			DbgVarDma(1, 128, "\r\n[GSM] %s: %s, wynik=%d tag=%u",
+			          kind, result == G510_OK ? "OK" : "BLAD", result, (unsigned)request.tag);
 			GSM_G510_OnResult(request.tag, result);
 		}
 		else if ((uint32_t)(HAL_GetTick() - last_poll) >= G510_REGISTRATION_PERIOD)
 		{
 			if (!initialized)
 			{
+				DbgDma(1, "\r\n[GSM] Inicjalizacja: AT, SIM, rejestracja, konfiguracja SMS");
 				initialized = G510_Init(uart, &parser) == G510_OK;
-				DbgDma(1, initialized ? "\r\nG510: configuration ready" : "\r\nG510: init pending");
+				DbgDma(1, initialized ? "\r\n[GSM] Zarejestrowany, odbior SMS gotowy" : "\r\n[GSM] Inicjalizacja oczekuje, ponowie probe");
 			}
 			else
 			{
@@ -277,7 +365,10 @@ static void G510_Task(void *argument)
 		{
 			enum G510Event event = G510_Read(uart, &parser, 0);
 			if (event == G510_LINE)
+			{
+				G510_LogLine(parser.line);
 				GSM_G510_OnLine(parser.line);
+			}
 			else if (event == G510_UART_ERROR)
 				vTaskDelay(1);
 		}
@@ -354,7 +445,11 @@ BaseType_t GSM_G510_QueueSms(const char *number, const char *text, uint32_t tag)
 	snprintf(command, sizeof command, "AT+CMGS=\"%s\"", number);
 	memcpy(payload, text, length);
 	payload[length] = 0x1a;
-	return GSM_G510_QueuePromptCommand(command, payload, length + 1U, 60000U, tag);
+	BaseType_t result = GSM_G510_QueuePromptCommand(command, payload, length + 1U, 60000U, tag);
+	DbgVarDma(1, 128, "\r\n[GSM] SMS do %s: %s, %u B, tag=%u", number,
+	          result == pdPASS ? "w kolejce" : "odrzucony przez kolejke",
+	          (unsigned)length, (unsigned)tag);
+	return result;
 }
 
 
@@ -450,4 +545,155 @@ BaseType_t GSM_G510_QueueGprsSend(const uint8_t *data, size_t length, uint32_t t
 BaseType_t GSM_G510_QueueGprsStop(uint32_t tag)
 {
 	return GSM_G510_QueueCommand("AT+MIPCALL=0", 15000U, tag);
+}
+
+BaseType_t GSM_G510_SetSmsNumber(const char *number)
+{
+	if (number && !G510_IsPhoneNumber(number))
+		return pdFAIL;
+	char authorized[sizeof gsmSmsNumber] = { 0 };
+	if (number)
+		strcpy(authorized, number);
+	taskENTER_CRITICAL();
+	memcpy(gsmSmsNumber, authorized, sizeof gsmSmsNumber);
+	taskEXIT_CRITICAL();
+	return pdPASS;
+}
+
+static int G510_SmsSender(const char *header, char sender[17])
+{
+	const char *start = header + sizeof "+CMT:" - 1U;
+	while (*start == ' ')
+		++start;
+	if (*start++ != '"')
+		return 0;
+	const char *end = strchr(start, '"');
+	if (!end || end - start >= 17)
+		return 0;
+	memcpy(sender, start, (size_t)(end - start));
+	sender[end - start] = '\0';
+	if (!G510_IsPhoneNumber(sender))
+		return 0;
+	taskENTER_CRITICAL();
+	int authorized = !strcmp(sender, gsmSmsNumber);
+	taskEXIT_CRITICAL();
+	return authorized;
+}
+
+/* Return the port only for the exact read form, e.g. "111 Rh12". */
+static unsigned G510_SmsPort(const char *text, const char *prefix, unsigned limit)
+{
+	size_t length = strlen(prefix);
+	if (strncmp(text, prefix, length))
+		return 0;
+	text += length;
+	if (*text < '1' || *text > '9')
+		return 0;
+	unsigned port = (unsigned)(*text++ - '0');
+	if (*text >= '0' && *text <= '9')
+		port = port * 10U + (unsigned)(*text++ - '0');
+	return !*text && port <= limit ? port : 0;
+}
+
+static void G510_FormatTenths(char out[9], int16_t value)
+{
+	unsigned magnitude = (unsigned)(value < 0 ? -value : value);
+	snprintf(out, 9, "%s%u.%u", value < 0 ? "-" : "", magnitude / 10U, magnitude % 10U);
+}
+
+static void G510_SmsThresholds(const char *sender, unsigned port, unsigned humidity)
+{
+	HttpSensorSettings values[2];
+	if (!HTTP_SensorLCDRead(port, values))
+	{
+		GSM_G510_QueueSms(sender, "Ustawienia czujnika jeszcze niedostepne.", 0);
+		return;
+	}
+	const HttpSensorSettings *v = &values[humidity];
+	char max1[9], max2[9], min1[9], min2[9], hist[9], correction[9];
+	G510_FormatTenths(max1, v->max1);
+	G510_FormatTenths(max2, v->max2);
+	G510_FormatTenths(min1, v->min1);
+	G510_FormatTenths(min2, v->min2);
+	G510_FormatTenths(hist, v->hysteresis);
+	G510_FormatTenths(correction, v->correction);
+	char reply[161];
+	snprintf(reply, sizeof reply,
+	         "111 %s%hu:\r\nNazwa: %.30s\r\nPmax1: %.7s\r\nPmax2: %.7s\r\nPmin1: %.7s\r\nPmin2: %.7s\r\nHist: %.7s\r\nKorekt: %.7s\r\nZwlok: %02u:%02u",
+	         humidity ? "Rh" : "T", (unsigned short)port, v->name, max1, max2, min1, min2, hist, correction,
+	         (unsigned)v->delay_seconds / 60U, (unsigned)v->delay_seconds % 60U);
+	GSM_G510_QueueSms(sender, reply, 0);
+}
+
+static int G510_IsTemperatureMode(unsigned mode)
+{
+	return mode == HTTP_MODE_TEMP || mode == HTTP_MODE_TEMP_RHU || mode == HTTP_MODE_PT1000;
+}
+
+/* Read the same immutable status snapshot as the H7 display. Send at most
+ * three compact SMS messages instead of truncating the 33-port report.
+ */
+static void G510_SmsReport(const char *sender, int temperatures_only)
+{
+	HTTP_LCDPanelData *data = pvPortMalloc(sizeof *data);
+	if (!data || !HTTP_LCDPanelRead(data))
+	{
+		if (data)
+			vPortFree(data);
+		GSM_G510_QueueSms(sender, "Brak aktualnych odczytow H7.", 0);
+		return;
+	}
+
+	const char *label = temperatures_only ? "111 RapTe" : "111 Rap";
+	char reply[161];
+	size_t header_length = (size_t)snprintf(reply, sizeof reply, "%s:", label);
+	size_t used = header_length;
+	for (unsigned i = 0; i < HTTP_LCD_PORTS; ++i)
+	{
+		const HTTP_LCDPort *port = &data->ports[i];
+		if (port->mode == HTTP_MODE_DISABLED ||
+		    (temperatures_only && !G510_IsTemperatureMode(port->mode)))
+			continue;
+		char row[16];
+		int length = snprintf(row, sizeof row, "\r\n%02u:%.8s", i + 1U, port->value[0]);
+		if (used + (size_t)length >= sizeof reply)
+		{
+			if (GSM_G510_QueueSms(sender, reply, 0) != pdPASS)
+				break;
+			used = header_length;
+		}
+		memcpy(reply + used, row, (size_t)length + 1U);
+		used += (size_t)length;
+	}
+	if (used == header_length)
+		GSM_G510_QueueSms(sender, "Brak aktywnych portow w raporcie.", 0);
+	else
+		GSM_G510_QueueSms(sender, reply, 0);
+	vPortFree(data);
+}
+
+static void G510_HandleSmsCommand(const char *header, const char *body)
+{
+	char sender[17];
+	if (strncmp(body, "111 ", 4))
+		return;
+	if (!G510_SmsSender(header, sender))
+	{
+		DbgDma(1, "\r\n[GSM] Polecenie SMS: nadawca bez uprawnien");
+		return;
+	}
+	DbgDma(1, "\r\n[GSM] Polecenie SMS: nadawca uprawniony");
+	unsigned humidity = 1;
+	unsigned port = G510_SmsPort(body, "111 Rh", HTTP_SENSOR_PORT_COUNT);
+	if (!port)
+	{
+		humidity = 0;
+		port = G510_SmsPort(body, "111 T", HTTP_SENSOR_PORT_COUNT);
+	}
+	if (port)
+		G510_SmsThresholds(sender, port, humidity);
+	else if (!strcmp(body, "111 Rap") || !strcmp(body, "111 RapTe"))
+		G510_SmsReport(sender, !strcmp(body, "111 RapTe"));
+	else
+		GSM_G510_QueueSms(sender, "Polecenie niedostepne w H7.", 0);
 }

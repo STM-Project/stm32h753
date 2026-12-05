@@ -20,6 +20,11 @@ BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart, GPIO_TypeDef *power_port, ui
  * GSM_G510_OnResult reports completion with the supplied tag.
  */
 BaseType_t GSM_G510_QueueCommand(const char *command, uint32_t timeout_ms, uint32_t tag);
+/* Set the one sender allowed to use built-in Sandwitch SMS commands.
+ * Use the exact number returned in +CMT (normally +country code and digits).
+ * Pass NULL to disable automatic replies.
+ */
+BaseType_t GSM_G510_SetSmsNumber(const char *number);
 BaseType_t GSM_G510_QueueSms(const char *number, const char *text, uint32_t tag);
 BaseType_t GSM_G510_QueuePromptCommand(const char *command, const uint8_t *payload,
                                      size_t length, uint32_t timeout_ms, uint32_t tag);
