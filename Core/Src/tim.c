@@ -33,14 +33,14 @@ void MX_TIM5_Init(void)
 
   /* USER CODE BEGIN TIM5_Init 0 */
 
-	/* USER CODE END TIM5_Init 0 */
+  /* USER CODE END TIM5_Init 0 */
 
   TIM_ClockConfigTypeDef sClockSourceConfig = {0};
   TIM_MasterConfigTypeDef sMasterConfig = {0};
 
   /* USER CODE BEGIN TIM5_Init 1 */
 
-	/* USER CODE END TIM5_Init 1 */
+  /* USER CODE END TIM5_Init 1 */
   htim5.Instance = TIM5;
   htim5.Init.Prescaler = 0;
   htim5.Init.CounterMode = TIM_COUNTERMODE_UP;
@@ -64,7 +64,7 @@ void MX_TIM5_Init(void)
   }
   /* USER CODE BEGIN TIM5_Init 2 */
 
-	/* USER CODE END TIM5_Init 2 */
+  /* USER CODE END TIM5_Init 2 */
 
 }
 
@@ -75,12 +75,12 @@ void HAL_TIM_Base_MspInit(TIM_HandleTypeDef* tim_baseHandle)
   {
   /* USER CODE BEGIN TIM5_MspInit 0 */
 
-		/* USER CODE END TIM5_MspInit 0 */
+  /* USER CODE END TIM5_MspInit 0 */
     /* TIM5 clock enable */
     __HAL_RCC_TIM5_CLK_ENABLE();
   /* USER CODE BEGIN TIM5_MspInit 1 */
 
-		/* USER CODE END TIM5_MspInit 1 */
+  /* USER CODE END TIM5_MspInit 1 */
   }
 }
 
@@ -91,12 +91,12 @@ void HAL_TIM_Base_MspDeInit(TIM_HandleTypeDef* tim_baseHandle)
   {
   /* USER CODE BEGIN TIM5_MspDeInit 0 */
 
-		/* USER CODE END TIM5_MspDeInit 0 */
+  /* USER CODE END TIM5_MspDeInit 0 */
     /* Peripheral clock disable */
     __HAL_RCC_TIM5_CLK_DISABLE();
   /* USER CODE BEGIN TIM5_MspDeInit 1 */
 
-		/* USER CODE END TIM5_MspDeInit 1 */
+  /* USER CODE END TIM5_MspDeInit 1 */
   }
 }
 

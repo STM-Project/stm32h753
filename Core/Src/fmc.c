@@ -201,13 +201,13 @@ void MX_FMC_Init(void)
 {
   /* USER CODE BEGIN FMC_Init 0 */
 
-	/* USER CODE END FMC_Init 0 */
+  /* USER CODE END FMC_Init 0 */
 
   FMC_SDRAM_TimingTypeDef SdramTiming = {0};
 
   /* USER CODE BEGIN FMC_Init 1 */
 
-	/* USER CODE END FMC_Init 1 */
+  /* USER CODE END FMC_Init 1 */
 
   /** Perform the SDRAM1 memory initialization sequence
   */
@@ -247,7 +247,7 @@ void MX_FMC_Init(void)
 	SDRAM_Initialization_Sequence ();
 	TestSDRAM ( SDRAM_MEMORY_ADDR, SDRAM_DEVICE_SIZE ); /* UWAGA ! Test SDRAM jest przeprowadzany przy WLACZONYM D-Cashe co moze test przejsc mimo fizycznych problemow z SDRAM. ! */
 														/* PROPOZYCJA: Nie włączaj D-Cache przed tym testem, bo procesor może zapisać dane tylko do cache i potem odczytać je z cache — test może wyjść poprawnie mimo problemów z fizycznym SDRAM  */
-														/* USER CODE END FMC_Init 2 */
+  /* USER CODE END FMC_Init 2 */
 }
 
 static uint32_t FMC_Initialized = 0;
@@ -255,7 +255,7 @@ static uint32_t FMC_Initialized = 0;
 static void HAL_FMC_MspInit(void){
   /* USER CODE BEGIN FMC_MspInit 0 */
 
-	/* USER CODE END FMC_MspInit 0 */
+  /* USER CODE END FMC_MspInit 0 */
   GPIO_InitTypeDef GPIO_InitStruct = {0};
   if (FMC_Initialized) {
     return;
@@ -406,17 +406,17 @@ static void HAL_FMC_MspInit(void){
 
   /* USER CODE BEGIN FMC_MspInit 1 */
 
-	/* USER CODE END FMC_MspInit 1 */
+  /* USER CODE END FMC_MspInit 1 */
 }
 
 void HAL_SDRAM_MspInit(SDRAM_HandleTypeDef* sdramHandle){
   /* USER CODE BEGIN SDRAM_MspInit 0 */
 
-	/* USER CODE END SDRAM_MspInit 0 */
+  /* USER CODE END SDRAM_MspInit 0 */
   HAL_FMC_MspInit();
   /* USER CODE BEGIN SDRAM_MspInit 1 */
 
-	/* USER CODE END SDRAM_MspInit 1 */
+  /* USER CODE END SDRAM_MspInit 1 */
 }
 
 static uint32_t FMC_DeInitialized = 0;
@@ -424,7 +424,7 @@ static uint32_t FMC_DeInitialized = 0;
 static void HAL_FMC_MspDeInit(void){
   /* USER CODE BEGIN FMC_MspDeInit 0 */
 
-	/* USER CODE END FMC_MspDeInit 0 */
+  /* USER CODE END FMC_MspDeInit 0 */
   if (FMC_DeInitialized) {
     return;
   }
@@ -515,17 +515,17 @@ static void HAL_FMC_MspDeInit(void){
 
   /* USER CODE BEGIN FMC_MspDeInit 1 */
 
-	/* USER CODE END FMC_MspDeInit 1 */
+  /* USER CODE END FMC_MspDeInit 1 */
 }
 
 void HAL_SDRAM_MspDeInit(SDRAM_HandleTypeDef* sdramHandle){
   /* USER CODE BEGIN SDRAM_MspDeInit 0 */
 
-	/* USER CODE END SDRAM_MspDeInit 0 */
+  /* USER CODE END SDRAM_MspDeInit 0 */
   HAL_FMC_MspDeInit();
   /* USER CODE BEGIN SDRAM_MspDeInit 1 */
 
-	/* USER CODE END SDRAM_MspDeInit 1 */
+  /* USER CODE END SDRAM_MspDeInit 1 */
 }
 /**
   * @}
