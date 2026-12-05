@@ -47,6 +47,11 @@ void GSM_G510_OnLine(const char *line);
 void GSM_G510_OnSms(const char *header, const char *body);
 void GSM_G510_OnResult(uint32_t tag, int result);
 
+/* Called by the HAL USART1 callbacks from interrupt context. */
+void GSM_G510_DmaRxComplete(UART_HandleTypeDef *uart);
+void GSM_G510_DmaTxComplete(UART_HandleTypeDef *uart);
+void GSM_G510_DmaError(UART_HandleTypeDef *uart);
+
 #ifdef __cplusplus
 }
 #endif

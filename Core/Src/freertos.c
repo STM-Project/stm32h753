@@ -34,6 +34,8 @@
 #include "timer.h"
 #include "LCD_PortH7.h"
 #include "network_start.h"
+#include "gsm.h"
+#include "usart.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -199,6 +201,8 @@ void StartDefaultTask(void const * argument)
 	osDelay ( 500 );
 	//CreateWifiTask ();
 	NetworkStartEthernet ();
+	if ( GSM_G510_Start ( &huart1, GSM_PWR_GPIO_Port, GSM_PWR_Pin ) != pdPASS )
+		DbgDma ( 1, "\r\n[GSM] Start nieudany. Sprawdz USART1 i DMA." );
 
 	/* Infinite loop */
 	for ( ;; )

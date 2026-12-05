@@ -24,6 +24,7 @@
 #include "mini_printf.h"
 #include "_debug.h"
 #include "esp32wroom.h"
+#include "gsm.h"
 #include "FreeRTOS.h"
 #include "task.h"
 //#include "esp32wroom.h"
@@ -533,6 +534,11 @@ void UART_ClearFlags2 ( UART_HandleTypeDef *huart )
 
 void HAL_UART_TxCpltCallback ( UART_HandleTypeDef *huart )
 {
+	if ( huart->Instance == USART1 )
+	{
+		GSM_G510_DmaTxComplete ( huart );
+		return;
+	}
 	if ( huart->Instance == UART7 )
 	{
 		/*	DBG_EndSendInterrupt(); */
@@ -628,6 +634,11 @@ void DEBUG_UartHandler ( long *pxWoken )
 
 void HAL_UART_RxCpltCallback ( UART_HandleTypeDef *huart )
 {
+	if ( huart->Instance == USART1 )
+	{
+		GSM_G510_DmaRxComplete ( huart );
+		return;
+	}
 	if ( huart->Instance == UART7 ) //Przerob aby w przerwaniach byly tylko xTaskNotify do vLog Task !!!!!!!!!!!!!!!!!!
 	{
 		DEBUG_RxFullBuffService ();
@@ -640,6 +651,11 @@ void HAL_UART_RxCpltCallback ( UART_HandleTypeDef *huart )
 
 void HAL_UART_ErrorCallback ( UART_HandleTypeDef *huart )
 {
+	if ( huart->Instance == USART1 )
+	{
+		GSM_G510_DmaError ( huart );
+		return;
+	}
 	//    /* 1. Odczytaj rodzaj błędu (opcjonalnie, np. do diagnostyki) */   TO DAJ JAKO FUNKCJE w _debug.c
 	//     uint32_t error_code = HAL_UART_GetError(huart);
 	//

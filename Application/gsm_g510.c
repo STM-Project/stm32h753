@@ -17,6 +17,8 @@
 #define G510_COMMAND_MAX 192
 #define G510_PAYLOAD_MAX 512
 #define G510_LINE_MAX 544
+#define G510_RX_DMA_SIZE 8192U
+#define G510_CACHE_LINE 32U
 #define G510_INIT_TIMEOUT 2000U
 #define G510_REGISTRATION_PERIOD 5000U
 
@@ -54,14 +56,120 @@ static uint8_t gsmQueueStorage[G510_QUEUE_LENGTH * sizeof(G510Request)]
 static int gsmStarted;
 static char gsmSmsNumber[17];
 
-static void G510_HandleSmsCommand(const char *header, const char *body);
-
 static struct
 {
 	UART_HandleTypeDef *uart;
 	GPIO_TypeDef *power_port;
 	uint16_t power_pin;
 } gsmConfig;
+
+/* DMA1 can access D2 SRAM. Separate cache lines prevent invalidating unrelated
+ * data and keep the transmit buffer valid until the USART TC interrupt.
+ */
+static uint8_t gsmRxDma[G510_RX_DMA_SIZE]
+	__attribute__((section(".d2_data"), aligned(G510_CACHE_LINE)));
+static uint8_t gsmTxDma[G510_PAYLOAD_MAX]
+	__attribute__((section(".d2_data"), aligned(G510_CACHE_LINE)));
+static volatile uint32_t gsmRxWraps, gsmDmaError;
+static volatile uint8_t gsmTxDone;
+static uint32_t gsmRxConsumed;
+
+void GSM_G510_DmaRxComplete(UART_HandleTypeDef *uart)
+{
+	if (uart == gsmConfig.uart)
+		++gsmRxWraps;
+}
+
+static void G510_WakeFromISR(void)
+{
+	BaseType_t woken = pdFALSE;
+	if (gsmTask)
+	{
+		vTaskNotifyGiveFromISR(gsmTask, &woken);
+		portYIELD_FROM_ISR(woken);
+	}
+}
+
+void GSM_G510_DmaTxComplete(UART_HandleTypeDef *uart)
+{
+	if (uart != gsmConfig.uart)
+		return;
+	gsmTxDone = 1;
+	G510_WakeFromISR();
+}
+
+void GSM_G510_DmaError(UART_HandleTypeDef *uart)
+{
+	if (uart != gsmConfig.uart)
+		return;
+	gsmDmaError |= HAL_UART_GetError(uart);
+	G510_WakeFromISR();
+}
+
+static HAL_StatusTypeDef G510_StartRxDma(UART_HandleTypeDef *uart)
+{
+	taskENTER_CRITICAL();
+	gsmRxWraps = gsmRxConsumed = 0;
+	gsmDmaError = 0;
+	SCB_InvalidateDCache_by_Addr((uint32_t *)gsmRxDma, sizeof gsmRxDma);
+	HAL_StatusTypeDef status = HAL_UART_Receive_DMA(uart, gsmRxDma, sizeof gsmRxDma);
+	/* TC counts full turns. Short replies are drained on the next task tick. */
+	if (status == HAL_OK)
+		__HAL_DMA_DISABLE_IT(uart->hdmarx, DMA_IT_HT);
+	taskEXIT_CRITICAL();
+	return status;
+}
+
+static uint32_t G510_RxProduced(DMA_HandleTypeDef *dma)
+{
+	uint32_t pending, remaining, turns;
+	uint32_t flag = __HAL_DMA_GET_TC_FLAG_INDEX(dma);
+	taskENTER_CRITICAL();
+	turns = gsmRxWraps;
+	/* Account for a reload even if the DMA IRQ is pending. Re-read NDTR
+	 * when a reload occurs while taking the snapshot.
+	 */
+	do
+	{
+		pending = __HAL_DMA_GET_FLAG(dma, flag);
+		remaining = __HAL_DMA_GET_COUNTER(dma);
+	} while (pending != __HAL_DMA_GET_FLAG(dma, flag));
+	taskEXIT_CRITICAL();
+	if (pending)
+		return (turns + 1U) * G510_RX_DMA_SIZE +
+		       (remaining ? G510_RX_DMA_SIZE - remaining : 0U);
+	return turns * G510_RX_DMA_SIZE + G510_RX_DMA_SIZE - remaining;
+}
+
+static int G510_TransmitDma(UART_HandleTypeDef *uart, const uint8_t *bytes,
+                            uint16_t length, uint32_t timeout_ms)
+{
+	if (uart->gState != HAL_UART_STATE_READY ||
+	    HAL_DMA_GetState(uart->hdmatx) != HAL_DMA_STATE_READY)
+		return 0;
+	memcpy(gsmTxDma, bytes, length);
+	size_t clean = (length + G510_CACHE_LINE - 1U) & ~(G510_CACHE_LINE - 1U);
+	SCB_CleanDCache_by_Addr((uint32_t *)gsmTxDma, (int32_t)clean);
+	gsmTxDone = 0;
+	if (HAL_UART_Transmit_DMA(uart, gsmTxDma, length) != HAL_OK)
+		return 0;
+
+	TickType_t started = xTaskGetTickCount();
+	TickType_t timeout = pdMS_TO_TICKS(timeout_ms);
+	while (!gsmTxDone && !gsmDmaError)
+	{
+		TickType_t elapsed = xTaskGetTickCount() - started;
+		if (elapsed >= timeout)
+			break;
+		ulTaskNotifyTake(pdTRUE, timeout - elapsed);
+	}
+	if (gsmTxDone && !gsmDmaError)
+		return 1;
+	HAL_UART_AbortTransmit(uart);
+	return 0;
+}
+
+static void G510_HandleSmsCommand(const char *header, const char *body);
 
 static void G510_LogText(const char *label, const char *text, size_t length)
 {
@@ -117,23 +225,35 @@ static void G510_EnablePower(GPIO_TypeDef *port, uint16_t pin)
  */
 static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, int waiting_prompt)
 {
-	uint8_t byte;
-	HAL_StatusTypeDef status = HAL_UART_Receive(uart, &byte, 1, 1);
-	if (status == HAL_TIMEOUT)
+	if (gsmDmaError)
+		return G510_UART_ERROR;
+
+	uint32_t produced = G510_RxProduced(uart->hdmarx);
+	uint32_t available = produced - gsmRxConsumed;
+	if (!available)
 	{
 		vTaskDelay(1);
 		return G510_NO_EVENT;
 	}
-	if (status != HAL_OK)
+	uint8_t byte = 0;
+	if (available <= G510_RX_DMA_SIZE)
 	{
-		DbgVarDma(1, 112, "\r\n[GSM] USART1 RX: HAL=%u blad=0x%08X",
-		          (unsigned)status, (unsigned)HAL_UART_GetError(uart));
-		__HAL_UART_CLEAR_OREFLAG(uart);
+		size_t index = gsmRxConsumed & (G510_RX_DMA_SIZE - 1U);
+		SCB_InvalidateDCache_by_Addr((uint32_t *)&gsmRxDma[index & ~(G510_CACHE_LINE - 1U)], G510_CACHE_LINE);
+		byte = ((volatile uint8_t *)gsmRxDma)[index];
+		produced = G510_RxProduced(uart->hdmarx);
+		available = produced - gsmRxConsumed;
+	}
+	if (available > G510_RX_DMA_SIZE)
+	{
+		DbgVarDma(1, 128, "\r\n[GSM] RX DMA: bufor przepelniony (oczekuje %u B)", (unsigned)available);
+		gsmRxConsumed = produced;
 		parser->length = 0;
 		parser->overflow = 1;
 		parser->pending_sms = 0;
 		return G510_UART_ERROR;
 	}
+	++gsmRxConsumed;
 	if (waiting_prompt && !parser->pending_sms && !parser->overflow &&
 	    !parser->length && byte == '>')
 		return G510_PROMPT;
@@ -214,7 +334,7 @@ static int G510_Exchange(UART_HandleTypeDef *uart, G510Parser *parser, const cha
 	memcpy(name, command, name_length);
 	name[name_length] = 0;
 	DbgVarDma(1, 96, "\r\n[GSM] TX AT: %s%s", name, command[name_length] == '?' ? "?" : "");
-	if (HAL_UART_Transmit(uart, (const uint8_t *)wire, (uint16_t)count, 200) != HAL_OK)
+	if (!G510_TransmitDma(uart, (const uint8_t *)wire, (uint16_t)count, 200))
 	{
 		DbgDma(1, "\r\n[GSM] USART1 TX: blad wysylania komendy");
 		return G510_IO_ERROR;
@@ -231,7 +351,7 @@ static int G510_Exchange(UART_HandleTypeDef *uart, G510Parser *parser, const cha
 		if (event == G510_PROMPT)
 		{
 			DbgVarDma(1, 96, "\r\n[GSM] %s: otrzymano >, wysylam %u B", name, (unsigned)length);
-			if (HAL_UART_Transmit(uart, payload, (uint16_t)length, 500) != HAL_OK)
+			if (!G510_TransmitDma(uart, payload, (uint16_t)length, 500))
 			{
 				DbgDma(1, "\r\n[GSM] USART1 TX: blad wysylania danych");
 				return G510_IO_ERROR;
@@ -327,12 +447,31 @@ static void G510_Task(void *argument)
 	int initialized = 0;
 	DbgVarDma(1, 144, "\r\n[GSM] Start G510: USART1 %u b/s, PWR maska=0x%04X, stan=%u",
 	          (unsigned)uart->Init.BaudRate, (unsigned)gsmConfig.power_pin, (unsigned)G510_POWER_ON_LEVEL);
+	while (G510_StartRxDma(uart) != HAL_OK)
+	{
+		DbgDma(1, "\r\n[GSM] Nie uruchomiono RX DMA, ponawiam");
+		vTaskDelay(pdMS_TO_TICKS(500));
+	}
+	DbgDma(1, "\r\n[GSM] USART1: RX DMA Circular 8192 B, TX DMA Normal");
 	G510_EnablePower(gsmConfig.power_port, gsmConfig.power_pin);
 	DbgDma(1, "\r\n[GSM] PWR wlaczone, czekam 500 ms");
 	vTaskDelay(pdMS_TO_TICKS(500));
 
 	for (;;)
 	{
+		if (gsmDmaError)
+		{
+			DbgVarDma(1, 112, "\r\n[GSM] USART1 DMA blad=0x%08X, wznawiam RX",
+			          (unsigned)gsmDmaError);
+			if (HAL_UART_AbortReceive(uart) != HAL_OK || G510_StartRxDma(uart) != HAL_OK)
+			{
+				gsmDmaError |= HAL_UART_ERROR_DMA;
+				vTaskDelay(pdMS_TO_TICKS(500));
+				continue;
+			}
+			memset(&parser, 0, sizeof parser);
+			initialized = 0;
+		}
 		if (xQueueReceive(gsmQueue, &request, 0) == pdPASS)
 		{
 			int result = G510_ProcessRequest(uart, &parser, &request);
@@ -379,7 +518,9 @@ BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart, GPIO_TypeDef *power_port, ui
 {
 	if (!power_port || !power_pin || (power_pin & (power_pin - 1U)) ||
 	    !uart || uart->Instance != USART1 ||
-	    HAL_UART_GetState(uart) != HAL_UART_STATE_READY)
+	    HAL_UART_GetState(uart) != HAL_UART_STATE_READY ||
+	    !uart->hdmarx || uart->hdmarx->Init.Mode != DMA_CIRCULAR ||
+	    !uart->hdmatx || uart->hdmatx->Init.Mode != DMA_NORMAL)
 		return pdFAIL;
 	if (gsmStarted)
 		return pdPASS;
