@@ -26,7 +26,7 @@ __weak void GSM_G510_OnLine(const char *line) { (void)line; }
 __weak void GSM_G510_OnSms(const char *header, const char *body) { (void)header; (void)body; }
 __weak void GSM_G510_OnResult(uint32_t tag, int result) { (void)tag; (void)result; }
 
-enum G510RequestKind { G510_COMMAND, G510_GPRS_ACTIVATE };
+enum G510RequestKind { G510_COMMAND, G510_GPRS_ACTIVATE, G510_SMS_READ };
 
 typedef struct
 {
@@ -170,6 +170,27 @@ static int G510_TransmitDma(UART_HandleTypeDef *uart, const uint8_t *bytes,
 }
 
 static void G510_HandleSmsCommand(const char *header, const char *body);
+static BaseType_t G510_Queue(enum G510RequestKind kind, const char *command,
+                            const uint8_t *payload, size_t length,
+                            uint32_t timeout_ms, uint32_t tag);
+
+static void G510_QueueStoredSms(const char *line)
+{
+	char storage[3];
+	unsigned index;
+	char extra;
+	if (sscanf(line, "+CMTI: \"%2[A-Z]\",%u %c", storage, &index, &extra) != 2)
+	{
+		DbgDma(1, "\r\n[GSM] SMS: niepoprawne powiadomienie +CMTI");
+		return;
+	}
+	char command[24];
+	snprintf(command, sizeof command, "AT+CMGR=%u", index);
+	if (G510_Queue(G510_SMS_READ, command, (const uint8_t *)storage,
+	               sizeof storage, G510_INIT_TIMEOUT, 0) != pdPASS)
+		DbgDma(1, "\r\n[GSM] SMS: kolejka pelna, wiadomosc pozostala w pamieci");
+}
+
 
 static void G510_LogText(const char *label, const char *text, size_t length)
 {
@@ -197,7 +218,7 @@ static void G510_LogLine(const char *line)
 	 */
 	static const char *const prefixes[] = {
 		"+CPIN:", "+CREG:", "+COPS:", "+CSQ:", "+CCLK:",
-		"+CMGS:", "+CMTI:", "+CDS:", "+CLIP:", "+CUSD:",
+		"+CMGS:", "+CMTI:", "+CNMI:", "+CPMS:", "+CDS:", "+CLIP:", "+CUSD:",
 		"+CME ERROR:", "+CMS ERROR:",
 		"+MIPCALL:", "+MIPOPEN:", "+MIPSEND:", "+MIPCLOSE:", "+MIPSTAT:",
 		"OK", "ERROR", "RING", "NO CARRIER", "BUSY", "NO ANSWER", "SIM READY"
@@ -282,7 +303,6 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 		parser->pending_sms = 0;
 		if ((uint32_t)(HAL_GetTick() - parser->sms_started) <= 2000U)
 		{
-			G510_LogText("SMS naglowek", parser->sms_header, strlen(parser->sms_header));
 			G510_LogText("SMS odebrany", parser->line, strlen(parser->line));
 			G510_HandleSmsCommand(parser->sms_header, parser->line);
 			GSM_G510_OnSms(parser->sms_header, parser->line);
@@ -294,9 +314,23 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 		++line;
 	if (line != parser->line)
 		memmove(parser->line, line, strlen(line) + 1U);
-	if (!strncmp(parser->line, "+CMT:", 5))
+	if (!strncmp(parser->line, "+CMTI:", 6))
+		G510_QueueStoredSms(parser->line);
+
+	const char *stored_sender = NULL;
+	if (!strncmp(parser->line, "+CMGR: \"", 8))
 	{
-		strcpy(parser->sms_header, parser->line);
+		const char *status_end = strchr(parser->line + 8, '"');
+		if (status_end && status_end[1] == ',')
+			stored_sender = status_end + 2;
+	}
+	if (stored_sender || !strncmp(parser->line, "+CMT:", 5))
+	{
+		if (stored_sender)
+			snprintf(parser->sms_header, sizeof parser->sms_header, "+CMT:%s", stored_sender);
+		else
+			strcpy(parser->sms_header, parser->line);
+		G510_LogText("SMS naglowek", parser->sms_header, strlen(parser->sms_header));
 		parser->sms_started = HAL_GetTick();
 		parser->pending_sms = 1;
 		return G510_NO_EVENT;
@@ -420,6 +454,18 @@ static int G510_Init(UART_HandleTypeDef *uart, G510Parser *parser)
 static int G510_ProcessRequest(UART_HandleTypeDef *uart, G510Parser *parser,
                               const G510Request *request)
 {
+	if (request->kind == G510_SMS_READ)
+	{
+		char select_storage[20];
+		snprintf(select_storage, sizeof select_storage, "AT+CPMS=\"%s\"",
+		         (const char *)request->payload);
+		int result = G510_Exchange(uart, parser, select_storage, NULL, 0,
+		                           G510_INIT_TIMEOUT, NULL);
+		if (result == G510_OK)
+			result = G510_Exchange(uart, parser, request->command, NULL, 0,
+			                       request->timeout_ms, NULL);
+		return result;
+	}
 	if (request->kind == G510_GPRS_ACTIVATE)
 	{
 		DbgDma(1, "\r\n[GSM] GPRS: aktywacja sesji, czekam na +MIPCALL");
