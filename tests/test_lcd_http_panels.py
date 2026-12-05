@@ -37,7 +37,7 @@ static unsigned pwm_port,pwm_percent;
 static uint16_t native_event;
 static int native_creates,native_calls,native_releases,native_last,native_rows;
 static char *native_buffer;
-static int check_port_name,port_name_lines,port_name_font,status_messages;
+static int check_port_name,port_name_lines,port_name_font,status_messages,saved_headers,settings_titles;
 static uint32_t tick;
 static int check_description,description_lines,check_measurement,number_count,unit_count,check_percent,percent_count;
 static XY_Touch_Struct pos;
@@ -98,7 +98,9 @@ int LCD_GetFontHalfHeight(int font){return LCD_GetFontHeight(font)-(font>=20?7:4
 int LCD_GetWholeStrPxlWidth(int f,char*t,int s,int c){(void)s;(void)c;int n=0;for(;*t;t++)n+=glyph_width[f==28?4:f==20?2:f==18?3:f==16?1:0][(unsigned char)*t];return n;}
 void LCD_StrChangeColorWindow(uint32_t offset,uint32_t w,uint32_t h,int font,int x,int y,char*t,int only,int space,uint32_t bg,uint32_t color,uint8_t a,int fixed){
  assert(!strstr(t,"Odczyt / sterowanie"));
- if(strstr(t,"Zapisywanie ustawien")||strstr(t,"Nie zapisano ustawien")||strstr(t,"Zapisano na SD")||strstr(t,"Niezapisane zmiany")){assert(h==TOP&&y>=48&&y+LCD_GetFontHeight(font)<=TOP);status_messages++;}
+ if(!strcmp(t,"Zapisano na karcie SD")){assert(x==52&&y==20);saved_headers++;}
+ if(!strcmp(t,"H7 . Ustawienia portow /set"))settings_titles++;
+ if(strstr(t,"Niezapisane zmiany")){assert(h==TOP&&x==52&&y==20);status_messages++;}
  if(check_port_name){assert(!strstr(t,"..."));assert(color==WHITE);port_name_lines++;port_name_font=font;}
  if(check_percent&&strchr(t,'%')){assert(!strcmp(t,"%")&&font==12);percent_count++;}
  if(check_description){assert(font==12&&y==104+description_lines*18);description_lines++;}
@@ -211,7 +213,7 @@ int main(void){
  strcpy(model.ports[0].name,"WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW");tick+=250;LCD_HttpPanel(0,1);preview("lcd-http-settings-long-name");
  strcpy(model.ports[0].name,"Nazwa portu nr 1");tick+=250;LCD_HttpPanel(0,1);
 
- assert(shown[20*800+705]==shown[42*800+705]); /* solid save fill */
+ assert(shown[25*W+545]!=0xFF468CCFU); /* Clean settings have no save button. */
  assert(shown[(TOP+20)*800+410]==shown[(TOP+44)*800+410]); /* solid dropdown */
  assert(shown[(TOP+20)*800+700]==0xffeeeeee&&shown[(TOP+48)*800+700]==0xffeeeeee); /* white value field */
  /* All four field corners expose the card background, unlike a rectangle. */
@@ -221,7 +223,6 @@ int main(void){
  assert(shown[fy*800+fx+4]==WHITE&&shown[(fy+4)*800+fx]==WHITE);
  assert(shown[(TOP+16)*800+CONTENT_X+224]==CARD); /* dropdown corner */
  assert(shown[(TOP+16)*800+CONTENT_X+228]==0xffbbbbbb);
- assert(shown[14*800+538]!=0xff468ccf&&shown[14*800+542]==0xff468ccf); /* save corner */
  live_update();
  int old_pwm=pwm_calls,old_toggle=toggle_calls;
  uint8_t options[6];assert(ModeOptions(1,options)==6&&options[0]==HTTP_MODE_TEMP&&options[4]==HTTP_MODE_EOL);
@@ -262,6 +263,8 @@ int main(void){
  assert(LCD_HttpPanel(2,0)==0);assert(LCD_HttpPanel(1,1)==0);
  assert(ShownMode(1)==HTTP_MODE_PT1000&&ShownMode(33)==HTTP_MODE_DISABLED&&save_calls==0);
  ui.scroll=old_scroll;ui.full=ui.dirty=1;LCD_HttpPanel(0,1);
+ assert(shown[25*W+545]==0xFF468CCFU); /* Drafts make Save visible. */
+ assert(shown[14*800+538]!=0xff468ccf&&shown[14*800+542]==0xff468ccf); /* save corner */
  /* Save is on release, drag outside cancels, both drafts commit in one batch. */
  touch(1,630,30);assert(ui.savePressed&&save_calls==0);preview("lcd-http-settings-save-pressed");
  touch(1,500,30);touch(0,500,30);assert(save_calls==0);
@@ -331,7 +334,13 @@ int main(void){
  assert(!strcmp(formModel.values[1],"12"));
  LCD_HttpPanel(0,1);assert(threshold_submits==1&&EditSaving());
  threshold_save_status=SENSOR_LCD_SAVED;
+ int saved_headers_before=saved_headers;
  LCD_HttpPanel(0,1);assert(!EditSaving()&&edit.saved&&!formDrafts&&!threshold_staged);
+ assert(saved_headers==saved_headers_before+1); /* Refresh even with no touch or new panel snapshot. */
+ assert(shown[25*W+545]!=0xFF468CCFU); /* No save button once the queue is empty. */
+ int titles_before=settings_titles;
+ tick+=1999;LCD_HttpPanel(0,1);assert(edit.saved&&settings_titles==titles_before);
+ tick++;LCD_HttpPanel(0,1);assert(!edit.saved&&settings_titles==titles_before+1);
  char original_name[31];strcpy(original_name,model.ports[14].name);
  int created_before=native_creates;unsigned name_writes_before=name_save_calls;
  touch(1,CONTENT_X+60,TOP+30);touch(0,CONTENT_X+60,TOP+30);

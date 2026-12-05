@@ -20,6 +20,7 @@ extern uint32_t pLcd[];
 #define H 480
 #define BASE_TOP 72
 #define SET_TOP 64
+#define SAVE_STATUS_MS 2000U
 #define BASE_VIEW 368
 #define SET_VIEW ( H - SET_TOP )
 static int panelView = BASE_VIEW;
@@ -67,7 +68,7 @@ static struct
 	unsigned savingThreshold;
 	int8_t draftMode[HTTP_LCD_PORTS];
 	uint8_t draftBase[HTTP_LCD_PORTS];
-	uint32_t saving, savingNames;
+	uint32_t saving, savingNames, saveFinishedAt;
 	uint8_t nameChanged[HTTP_LCD_PORTS];
 	char names[HTTP_LCD_PORTS][31], nameBase[HTTP_LCD_PORTS][31];
 } edit;
@@ -103,6 +104,8 @@ static void SaveCompleted ( const HTTP_LCDPanelData *data )
 	if ( completed )
 	{
 		edit.saved = !EditSaving () && !edit.saveError;
+		if ( !EditSaving () )
+			edit.saveFinishedAt = HAL_GetTick ();
 		ui.full = ui.dirty = 1;
 	}
 }
@@ -496,6 +499,16 @@ static int SettingsHaveDetails ( void )
 	return 0;
 }
 
+static int SettingsHaveDrafts ( void )
+{
+	if ( SettingsHaveDetails () )
+		return 1;
+	for ( unsigned i = 0; i < HTTP_LCD_PORTS; ++i )
+		if ( edit.draftMode[i] >= 0 || edit.nameChanged[i] )
+			return 1;
+	return 0;
+}
+
 static void SettingsSaveModesAndNames ( void )
 {
 	uint8_t changed[HTTP_LCD_PORTS], modes[HTTP_LCD_PORTS];
@@ -564,6 +577,8 @@ static void SettingsSaveDetails ( void )
 		else
 			SettingsSaveModesAndNames ();
 	}
+	if ( !EditSaving () )
+		edit.saveFinishedAt = HAL_GetTick ();
 	ui.full = ui.dirty = 1;
 }
 static int settingsModal, settingsReturnScroll, settingsModalResult;
@@ -695,62 +710,45 @@ static void Header ( void )
 	}
 	Rect ( W, 0, 0, W, TOP, BG );
 	TileRound ( W, 36, 8, 690, ui.settings ? 40 : 46, 7, FRAME, 0xFF333333U );
-	Text ( W, 64, ui.font[1], 52, 20, ui.settings ? 410 : 480, ui.settings ? "H7 . Ustawienia portow /set" : "H7 . Panel odczytowy /main", WHITE );
 	if ( ui.settings )
 	{
-		uint32_t fill = EditSaving () ? 0xFF9A6600U : edit.saveError ? 0xFFAD3333U
-												: edit.saved	   ? 0xFF347B3CU
-												: ui.savePressed   ? 0xFF285F90U
-																   : 0xFF468CCFU;
-		TileRound ( W, 538, 14, 174, 34, 4, fill, fill );
-		Text ( W, 64, ui.font[1], 550, 21, 150, EditSaving () ? "Zapisywanie..." : edit.saveError ? "Blad zapisu"
-																			 : edit.saved		? "Zapisano"
-																								: "Zapisz",
-			   WHITE );
+		int saving = EditSaving ();
+		int drafts = SettingsHaveDrafts ();
+		const char *title = "H7 . Ustawienia portow /set";
+		uint32_t color = WHITE;
+		if ( saving )
+		{
+			title = "Zapisywanie na karcie SD...";
+			color = 0xFFFFCC55U;
+		}
+		else if ( edit.saved || edit.saveError )
+		{
+			title = edit.saved ? "Zapisano na karcie SD" : "Blad zapisu na karcie SD";
+			color = edit.saved ? GREEN : 0xFFFF8888U;
+		}
+		else if ( drafts )
+		{
+			title = "Niezapisane zmiany. Nacisnij Zapisz.";
+			color = 0xFFFFCC55U;
+		}
+		Text ( W, 64, ui.font[1], 52, 20, 470, title, color );
+		if ( drafts && !saving )
+		{
+			uint32_t fill = ui.savePressed ? 0xFF285F90U : 0xFF468CCFU;
+			TileRound ( W, 538, 14, 174, 34, 4, fill, fill );
+			Text ( W, 64, ui.font[1], 550, 21, 150, "Zapisz", WHITE );
+		}
 	}
 	else
-		Text ( W, 64, ui.font[0], 602, 24, 108, ui.data.time, GREEN );
-	const char *notice = "Pomiar i stany HTTP . przewijaj palcem lub suwakiem";
-	uint32_t notice_color = MUTED;
-	if ( ui.settings )
 	{
-		notice = NULL;
-		if ( EditSaving () )
-		{
-			notice = "Zapisywanie ustawien na karcie SD...";
-			notice_color = 0xFFFFCC55U;
-		}
-		else if ( edit.saveError )
-		{
-			notice = "Pozostaly niezapisane zmiany. Sprawdz wpisy i karte SD.";
-			notice_color = 0xFFFF8888U;
-		}
-		else if ( edit.saved )
-		{
-			notice = "Zapisano na SD. Ustawienia sa dostepne w HTTP.";
-			notice_color = GREEN;
-		}
-		else if ( SettingsHaveDetails () )
-		{
-			notice = "Niezapisane zmiany. Nacisnij Zapisz.";
-			notice_color = 0xFFFFCC55U;
-		}
-		else
-			for ( unsigned i = 0; i < HTTP_LCD_PORTS; ++i )
-				if ( edit.draftMode[i] >= 0 || edit.nameChanged[i] )
-				{
-					notice = "Niezapisane zmiany. Nacisnij Zapisz.";
-					notice_color = 0xFFFFCC55U;
-					break;
-				}
-		if ( notice )
-			Text ( W, TOP, ui.font[0], 36, TOP - LCD_GetFontHeight ( ui.font[0] ), 690, notice, notice_color );
+		Text ( W, 64, ui.font[1], 52, 20, 480, "H7 . Panel odczytowy /main", WHITE );
+		Text ( W, 64, ui.font[0], 602, 24, 108, ui.data.time, GREEN );
 	}
 	LCD_DisplayBuff ( 0, 0, W, TOP, pLcd + SCRATCH );
 	if ( !ui.settings )
 	{
 		Rect ( W, 0, 0, W, 40, BG );
-		Text ( W, 40, ui.font[0], 36, 12, 690, notice, notice_color );
+		Text ( W, 40, ui.font[0], 36, 12, 690, "Pomiar i stany HTTP . przewijaj palcem lub suwakiem", MUTED );
 		LCD_DisplayBuff ( 0, 440, W, 40, pLcd + SCRATCH );
 	}
 }
@@ -1043,8 +1041,19 @@ int LCD_HttpPanel ( uint8_t mode, int settings )
 		ui.dirty = 1;
 	}
 	if ( edit.savingDetails )
+	{
 		SettingsSaveDetails ();
+		if ( !EditSaving () )
+			Header ();
+	}
 	uint32_t now = HAL_GetTick ();
+	if ( !EditSaving () && ( edit.saved || edit.saveError ) &&
+		 (uint32_t) ( now - edit.saveFinishedAt ) >= SAVE_STATUS_MS )
+	{
+		edit.saved = edit.saveError = 0;
+		if ( ui.settings == 1 )
+			Header ();
+	}
 	if ( (uint32_t) ( now - ui.sample ) >= 250U )
 	{
 		ui.sample = now;
@@ -1085,7 +1094,7 @@ int LCD_HttpPanel ( uint8_t mode, int settings )
 			Draw ();
 		return 0;
 	}
-	int save_hit = ui.settings && position.x >= 538 && position.x < 712 && position.y >= 14 && position.y < 48;
+	int save_hit = ui.settings == 1 && !EditSaving () && SettingsHaveDrafts () && position.x >= 538 && position.x < 712 && position.y >= 14 && position.y < 48;
 	if ( ( down && !ui.wasDown && save_hit ) || ui.capture == 6 )
 	{
 		if ( down && !ui.wasDown )
