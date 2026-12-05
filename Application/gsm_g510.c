@@ -44,7 +44,7 @@ typedef struct
 	size_t length;
 	uint32_t sms_started;
 	int overflow, pending_sms, sim_ready;
-	int registration_denied, ceer_pending;
+	int registered, registration_denied, ceer_pending;
 } G510Parser;
 
 enum G510Event { G510_NO_EVENT, G510_LINE, G510_PROMPT, G510_UART_ERROR };
@@ -348,6 +348,7 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 		if (status == 3U && !parser->registration_denied)
 			parser->ceer_pending = 1;
 		parser->registration_denied = status == 3U;
+		parser->registered = status == 1U || status == 5U;
 		const char *state = status == 1U ? "siec macierzysta" : status == 5U ? "roaming" :
 		                    status == 2U ? "szukanie sieci" : status == 3U ? "odmowa rejestracji" :
 		                    status == 0U ? "niezarejestrowany" : "nieznany stan";
@@ -422,15 +423,10 @@ static int G510_Exchange(UART_HandleTypeDef *uart, G510Parser *parser, const cha
 	return G510_TIMEOUT;
 }
 
-static int G510_Init(UART_HandleTypeDef *uart, G510Parser *parser)
+static int G510_PrepareSim(UART_HandleTypeDef *uart, G510Parser *parser)
 {
-	/* Fibocom branch of Sandwitch modem_uart.c. Keep inbox entries and
-	 * leave SIM PIN entry to an explicit command from the application.
-	 */
-	static const char *const required[] = {
-		"AT", "ATE0", "AT+CPIN?", "AT+CMGF=1",
-		"AT+CNMI=2,2,0,1", "AT+CLIP=1"
-	};
+	/* Leave SIM PIN entry to an explicit command from the application. */
+	static const char *const required[] = { "AT", "ATE0", "AT+CPIN?" };
 	parser->sim_ready = 0;
 	for (unsigned i = 0; i < sizeof required / sizeof required[0]; ++i)
 	{
@@ -438,11 +434,24 @@ static int G510_Init(UART_HandleTypeDef *uart, G510Parser *parser)
 		int result = G510_Exchange(uart, parser, command, NULL, 0, G510_INIT_TIMEOUT, NULL);
 		if (result != G510_OK)
 			return result;
-		if (!strcmp(command, "AT+CPIN?") && !parser->sim_ready)
-		{
-			DbgDma(1, "\r\n[GSM] Czekam na gotowosc SIM. Sprawdz odpowiedz CPIN.");
-			return G510_ERROR;
-		}
+	}
+	if (!parser->sim_ready)
+	{
+		DbgDma(1, "\r\n[GSM] Czekam na gotowosc SIM. Sprawdz odpowiedz CPIN.");
+		return G510_ERROR;
+	}
+	return G510_OK;
+}
+
+static int G510_ConfigureRegisteredModem(UART_HandleTypeDef *uart, G510Parser *parser)
+{
+	/* Fibocom configuration from Sandwitch, with inbox entries retained. */
+	static const char *const required[] = { "AT+CMGF=1", "AT+CNMI=2,2,0,1", "AT+CLIP=1" };
+	for (unsigned i = 0; i < sizeof required / sizeof required[0]; ++i)
+	{
+		int result = G510_Exchange(uart, parser, required[i], NULL, 0, G510_INIT_TIMEOUT, NULL);
+		if (result != G510_OK)
+			return result;
 	}
 	static const char *const optional[] = {
 		"AT+COPS?", "AT+CNUM", "AT+CSMP=49,167", "AT+CSQ", "AT+CCLK?"
@@ -491,7 +500,7 @@ static void G510_Task(void *argument)
 	G510Parser parser = { 0 };
 	G510Request request;
 	uint32_t last_poll = HAL_GetTick() - G510_REGISTRATION_PERIOD;
-	int initialized = 0;
+	int sim_ready = 0, configured = 0;
 	DbgVarDma(1, 144, "\r\n[GSM] Start G510: USART1 %u b/s, PWR maska=0x%04X, stan=%u",
 	          (unsigned)uart->Init.BaudRate, (unsigned)gsmConfig.power_pin, (unsigned)G510_POWER_ON_LEVEL);
 	while (G510_StartRxDma(uart) != HAL_OK)
@@ -517,7 +526,7 @@ static void G510_Task(void *argument)
 				continue;
 			}
 			memset(&parser, 0, sizeof parser);
-			initialized = 0;
+			sim_ready = configured = 0;
 		}
 		if (parser.ceer_pending)
 		{
@@ -532,7 +541,7 @@ static void G510_Task(void *argument)
 		{
 			int result = G510_ProcessRequest(uart, &parser, &request);
 			if (result == G510_IO_ERROR || result == G510_TIMEOUT)
-				initialized = 0;
+				sim_ready = configured = 0;
 			const char *kind = !strncmp(request.command, "AT+CMGS=", 8) ? "SMS wysylka" :
 			                   !strncmp(request.command, "AT+MIP", 6) ? "GPRS" : "AT";
 			DbgVarDma(1, 128, "\r\n[GSM] %s: %s, wynik=%d tag=%u",
@@ -541,14 +550,19 @@ static void G510_Task(void *argument)
 		}
 		else if ((uint32_t)(HAL_GetTick() - last_poll) >= G510_REGISTRATION_PERIOD)
 		{
-			if (!initialized)
+			if (!sim_ready)
 			{
-				DbgDma(1, "\r\n[GSM] Inicjalizacja: AT, SIM, konfiguracja SMS");
-				initialized = G510_Init(uart, &parser) == G510_OK;
-				DbgDma(1, initialized ? "\r\n[GSM] Modem skonfigurowany, sprawdzam rejestracje" : "\r\n[GSM] Inicjalizacja oczekuje, ponowie probe");
+				DbgDma(1, "\r\n[GSM] Inicjalizacja: AT i sprawdzenie SIM");
+				sim_ready = G510_PrepareSim(uart, &parser) == G510_OK;
 			}
-			if (initialized)
-				G510_Exchange(uart, &parser, "AT+CREG?", NULL, 0, G510_INIT_TIMEOUT, NULL);
+			if (sim_ready &&
+			    G510_Exchange(uart, &parser, "AT+CREG?", NULL, 0, G510_INIT_TIMEOUT, "+CREG:") == G510_OK &&
+			    parser.registered && !configured && !parser.ceer_pending)
+			{
+				configured = G510_ConfigureRegisteredModem(uart, &parser) == G510_OK;
+				DbgDma(1, configured ? "\r\n[GSM] Zarejestrowany, odbior SMS gotowy" :
+				                       "\r\n[GSM] Blad konfiguracji SMS, ponowie probe");
+			}
 			last_poll = HAL_GetTick();
 		}
 		else
