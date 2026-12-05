@@ -1,5 +1,4 @@
-#include "stm32h7xx_hal.h"
-#include "FreeRTOS.h"
+#include "gsm.h"
 #include "queue.h"
 #include "task.h"
 #include "_debug.h"
@@ -17,32 +16,6 @@
 #define G510_LINE_MAX 544
 #define G510_INIT_TIMEOUT 2000U
 #define G510_REGISTRATION_PERIOD 5000U
-
-enum { G510_OK = 0, G510_ERROR = -1, G510_TIMEOUT = -2, G510_IO_ERROR = -3 };
-
-BaseType_t GSM_G510_Start(UART_HandleTypeDef *uart);
-BaseType_t GSM_G510_QueueCommand(const char *command, uint32_t timeout_ms, uint32_t tag);
-BaseType_t GSM_G510_QueueSms(const char *number, const char *text, uint32_t tag);
-BaseType_t GSM_G510_QueuePromptCommand(const char *command, const uint8_t *payload,
-                                     size_t length, uint32_t timeout_ms, uint32_t tag);
-
-BaseType_t GSM_G510_QueueDeleteSms(unsigned index, uint32_t tag);
-BaseType_t GSM_G510_QueueSimPin(const char *pin, uint32_t tag);
-BaseType_t GSM_G510_QueueDial(const char *number, uint32_t tag);
-BaseType_t GSM_G510_QueueHangup(uint32_t tag);
-BaseType_t GSM_G510_QueueGprsStart(const char *apn, const char *user,
-                                  const char *password, uint32_t tag);
-BaseType_t GSM_G510_QueueGprsOpen(const char *host, uint16_t port, uint32_t tag);
-BaseType_t GSM_G510_QueueGprsSend(const uint8_t *data, size_t length, uint32_t tag);
-BaseType_t GSM_G510_QueueGprsStop(uint32_t tag);
-
-/* Callbacks execute in the GSM task. Copy strings before returning.
- * A +CMT header/body is delivered separately from AT command responses.
- * Authentication of SMS commands and alarm routing belong to the caller.
- */
-void GSM_G510_OnLine(const char *line);
-void GSM_G510_OnSms(const char *header, const char *body);
-void GSM_G510_OnResult(uint32_t tag, int result);
 
 __weak void GSM_G510_OnLine(const char *line) { (void)line; }
 __weak void GSM_G510_OnSms(const char *header, const char *body) { (void)header; (void)body; }
