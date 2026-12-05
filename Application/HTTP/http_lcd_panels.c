@@ -15,7 +15,7 @@
 #define COLD 0xFF88CCFFU
 static HTTP_LCDPanelData published, pending;
 static int active, ready;
-static uint32_t last_update;
+static uint32_t last_update, refresh_requested, refresh_completed;
 /* Slider samples coalesce per PWM channel; toggles are counted, never replaced. */
 static uint8_t pwm_dirty[3], pwm_value[3], toggles[13];
 
@@ -132,7 +132,7 @@ void HTTP_LCDPanelActive ( int enabled )
 int HTTP_LCDPanelWanted ( void )
 {
 	taskENTER_CRITICAL ();
-	int wanted = active || mode_busy || name_busy;
+	int wanted = active || mode_busy || name_busy || refresh_requested != refresh_completed;
 	taskEXIT_CRITICAL ();
 	return wanted || HTTP_LCDFormWanted ();
 }
@@ -146,6 +146,29 @@ int HTTP_LCDPanelRead ( HTTP_LCDPanelData *out )
 		memcpy ( out, &published, sizeof *out );
 	taskEXIT_CRITICAL ();
 	return valid;
+}
+int HTTP_LCDPanelReadFresh ( HTTP_LCDPanelData *out )
+{
+	if ( !out )
+		return 0;
+	taskENTER_CRITICAL ();
+	uint32_t request = ++refresh_requested;
+	taskEXIT_CRITICAL ();
+	HTTP_SensorLCDWake ();
+
+	TickType_t started = xTaskGetTickCount ();
+	do
+	{
+		taskENTER_CRITICAL ();
+		int complete = (uint32_t) ( refresh_completed - request ) < 0x80000000U;
+		if ( complete )
+			memcpy ( out, &published, sizeof *out );
+		taskEXIT_CRITICAL ();
+		if ( complete )
+			return 1;
+		vTaskDelay ( pdMS_TO_TICKS ( 10 ) );
+	} while ( xTaskGetTickCount () - started < pdMS_TO_TICKS ( 300 ) );
+	return 0;
 }
 int HTTP_LCDPanelPwm ( unsigned port, unsigned percent )
 {
@@ -266,11 +289,13 @@ void HTTP_LCDPanelService ( const char *data, size_t length, uint32_t now )
 		}
 	}
 	taskENTER_CRITICAL ();
-	int interested = active;
+	uint32_t request = refresh_requested;
+	int refresh = request != refresh_completed;
+	int interested = active || refresh;
 	taskEXIT_CRITICAL ();
 	if ( !interested && !command )
 		return;
-	if ( ready && !command && (uint32_t) ( now - last_update ) < 250U )
+	if ( ready && !command && !refresh && (uint32_t) ( now - last_update ) < 250U )
 		return;
 	last_update = now;
 	memset ( &pending, 0, sizeof pending );
@@ -386,6 +411,7 @@ void HTTP_LCDPanelService ( const char *data, size_t length, uint32_t now )
 		published = pending;
 	}
 	ready = 1;
+	refresh_completed = request;
 	taskEXIT_CRITICAL ();
 }
 

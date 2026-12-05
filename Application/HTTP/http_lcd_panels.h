@@ -27,6 +27,8 @@ typedef struct
 void HTTP_LCDPanelActive ( int active );
 int HTTP_LCDPanelWanted ( void );
 int HTTP_LCDPanelRead ( HTTP_LCDPanelData *out );
+/* Task context only. Wake the owner and wait up to 300 ms for publication. */
+int HTTP_LCDPanelReadFresh ( HTTP_LCDPanelData *out );
 int HTTP_LCDPanelPwm ( unsigned port, unsigned percent );
 int HTTP_LCDPanelToggle ( unsigned port );
 /* One atomic form commit. Unchanged ports use the latest HTTP values.

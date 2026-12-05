@@ -844,10 +844,16 @@ static int G510_IsTemperatureMode(unsigned mode)
 static void G510_SmsReport(const char *sender, int temperatures_only)
 {
 	HTTP_LCDPanelData *data = pvPortMalloc(sizeof *data);
-	if (!data || !HTTP_LCDPanelRead(data))
+	if (!data)
 	{
-		if (data)
-			vPortFree(data);
+		DbgDma(1, "\r\n[GSM] Raport SMS: brak pamieci na odczyty H7");
+		GSM_G510_QueueSms(sender, "Brak pamieci na raport H7.", 0);
+		return;
+	}
+	if (!HTTP_LCDPanelReadFresh(data))
+	{
+		vPortFree(data);
+		DbgDma(1, "\r\n[GSM] Raport SMS: brak odpowiedzi zadania danych H7");
 		GSM_G510_QueueSms(sender, "Brak aktualnych odczytow H7.", 0);
 		return;
 	}
@@ -905,5 +911,22 @@ static void G510_HandleSmsCommand(const char *header, const char *body)
 	else if (!strncmp(body, "111 Rap", sizeof "111 Rap" - 1U))
 		G510_SmsReport(sender, 0);
 	else
+	{
+		/* Show the first bytes after "111 " even if the SMS text log was lost. */
+		const unsigned char *command = (const unsigned char *)body + 4;
+		char hex[25];
+		static const char digits[] = "0123456789ABCDEF";
+		size_t count = 0;
+		while (count < 8U && command[count])
+		{
+			hex[3U * count] = digits[command[count] >> 4];
+			hex[3U * count + 1U] = digits[command[count] & 15U];
+			hex[3U * count + 2U] = ' ';
+			++count;
+		}
+		hex[count ? 3U * count - 1U : 0U] = '\0';
+		DbgVarDma(1, 128, "\r\n[GSM] Nieznane polecenie SMS: %u B po prefiksie, HEX: %s",
+		          (unsigned)strlen((const char *)command), hex);
 		GSM_G510_QueueSms(sender, "Polecenie niedostepne w H7.", 0);
+	}
 }
