@@ -32,12 +32,12 @@ int main(void) {
     request(0,"/main");body(0,html,sizeof html);assert(strstr(html,"data-h7-panel='read'"));
     request(0,"/set");body(0,html,sizeof html);assert(strstr(html,"data-h7-panel='set'"));
     request(0,"/api/panel-config");body(0,html,sizeof html);assert(strstr(html,"\",37]"));
-    request(0,"/mobile/pk001");check_response(0,200,"text/html; charset=UTF-8");
+    request(0,"/h7port/pk001");check_response(0,200,"text/html; charset=UTF-8");
     assert(strstr(last_debug,"HTTP GET PK: TCP=1 port=28 zadano=ON -> OK"));
     body(0,html,sizeof html);assert(strstr(html,"Stan ON"));assert(pk->request_valid && pk->requested_on && !pk->valid);
     unsigned revision=RELAY_GetStates()->revision;
-    HTTP_HandleTarget(0,"/mobile/pk001",13,NULL);assert(RELAY_GetStates()->revision==revision);
-    request(0,"/mobile/pk001");body(0,html,sizeof html);assert(strstr(html,"Stan OFF") && !pk->requested_on);
+    HTTP_HandleTarget(0,"/h7port/pk001",13,NULL);assert(RELAY_GetStates()->revision==revision);
+    request(0,"/h7port/pk001");body(0,html,sizeof html);assert(strstr(html,"Stan OFF") && !pk->requested_on);
     assert(generic_saves==saves_before); /* Commands never write settings/SD. */
 
     RelayStates snapshot=*RELAY_GetStates();
@@ -45,7 +45,7 @@ int main(void) {
         "/lpc.cgi/n_pwm1=-1&n_115_zapisz=","/lpc.cgi/n_pwm1=101&n_115_zapisz=",
         "/lpc.cgi/n_pwm1=1.5&n_115_zapisz=","/lpc.cgi/n_pwm1=1000&n_115_zapisz=",
         "/lpc.cgi/n_pwm1=&n_115_zapisz=","/lpc.cgi/n_pwm1=1&n_115_zapisz=x",
-        "/lpc.cgi/n_pwm1=1&n_115_zapisz=&extra=1","/mobile/pk000","/mobile/pk014","/mobile/pk001x"};
+        "/lpc.cgi/n_pwm1=1&n_115_zapisz=&extra=1","/h7port/pk000","/h7port/pk014","/h7port/pk001x"};
     for(unsigned i=0;i<sizeof invalid/sizeof invalid[0];i++) {
         request(0,invalid[i]);check_response(0,400,"text/html; charset=UTF-8");
         assert(!memcmp(&snapshot,RELAY_GetStates(),sizeof snapshot));
@@ -61,7 +61,7 @@ int main(void) {
     for(unsigned port=21;port<=33;port++)main_mode_override[port]="00";
     generic_form("/set",1,0,0);request(0,generic_target);RELAY_ResetStates();
     for(unsigned instance=1;instance<=13;instance++) {
-        char path[32];snprintf(path,sizeof path,"/mobile/pk%03u",instance);
+        char path[32];snprintf(path,sizeof path,"/h7port/pk%03u",instance);
         request(0,path);check_response(0,200,"text/html; charset=UTF-8");
         assert(RELAY_GetStates()->outputs[instance-1].requested_on);
         request(0,path);assert(!RELAY_GetStates()->outputs[instance-1].requested_on);
@@ -70,7 +70,7 @@ int main(void) {
     snapshot=*RELAY_GetStates();request(0,"/lpc.cgi/n_pwm1=50&n_115_zapisz=");
     check_response(0,400,"text/html; charset=UTF-8");assert(!memcmp(&snapshot,RELAY_GetStates(),sizeof snapshot));
     main_mode_override[28]="10";generic_form("/set",1,0,0);request(0,generic_target);
-    snapshot=*RELAY_GetStates();request(0,"/mobile/pk001");check_response(0,400,"text/html; charset=UTF-8");
+    snapshot=*RELAY_GetStates();request(0,"/h7port/pk001");check_response(0,400,"text/html; charset=UTF-8");
     assert(!memcmp(&snapshot,RELAY_GetStates(),sizeof snapshot));
     main_mode_override[28]="00";main_mode_override[21]="01";
     generic_form("/set",1,0,0);request(0,generic_target);
@@ -81,16 +81,16 @@ int main(void) {
     check_response(2,200,"text/plain; charset=UTF-8");assert(pwm->pwm_percent==64);
     assert(strstr(last_debug,"TCP=3 port=21 PWM=64% -> OK"));
     /* Each queued acknowledgement retains its own state snapshot. */
-    clear_queue();HTTP_HandleTarget(4,"/mobile/pk001",13,NULL);body(0,first,sizeof first);
-    HTTP_HandleTarget(3,"/mobile/pk001",13,NULL);body(0,html,sizeof html);assert(!strcmp(first,html));
+    clear_queue();HTTP_HandleTarget(4,"/h7port/pk001",13,NULL);body(0,first,sizeof first);
+    HTTP_HandleTarget(3,"/h7port/pk001",13,NULL);body(0,html,sizeof html);assert(!strcmp(first,html));
     body(1,html,sizeof html);assert(strcmp(first,html));
     while(slot_for(0)<0)HTTP_HandleTarget(0,"/favicon.ico",12,NULL);
     HTTP_HandleTarget(1,"/favicon.ico",12,NULL);HTTP_HandleTarget(2,"/favicon.ico",12,NULL);
-    snapshot=*RELAY_GetStates();HTTP_HandleTarget(5,"/mobile/pk001",13,NULL);
-    HTTP_HandleTarget(0,"/mobile/pk001",13,NULL);assert(!memcmp(&snapshot,RELAY_GetStates(),sizeof snapshot));
+    snapshot=*RELAY_GetStates();HTTP_HandleTarget(HTTP_SLOT_COUNT,"/h7port/pk001",13,NULL);
+    HTTP_HandleTarget(0,"/h7port/pk001",13,NULL);assert(!memcmp(&snapshot,RELAY_GetStates(),sizeof snapshot));
     /* Polling uses the same requested states, and never aliases its mutable source. */
     memset(HttpRefr_sdram,'0',200);HttpRefr_sdram[200]=0;
-    request(0,"/mobile/pk001");assert(pk->requested_on);
+    request(0,"/h7port/pk001");assert(pk->requested_on);
     request(0,"/TME.txt");body(0,first,sizeof first);
     assert(first[25]=='1' && first[35]=='1');
     HttpRefr_sdram[0]='x';body(0,html,sizeof html);assert(!strcmp(first,html));
@@ -123,8 +123,8 @@ context.x021('48');context.x021('55');assert.equal(requests.length,count);
 pwm.readyState=4;pwm.status=200;pwm.onreadystatechange();
 assert.equal(requests.length,count+1);
 assert.equal(requests.at(-1).url,'/lpc.cgi/n_pwm1=55&n_115_zapisz=');
-context.xpk028();const first=requests.at(-1);assert.equal(first.url,'/mobile/pk001');
-context.xpk029();const second=requests.at(-1);assert.equal(second.url,'/mobile/pk002');
+context.xpk028();const first=requests.at(-1);assert.equal(first.url,'/h7port/pk001');
+context.xpk029();const second=requests.at(-1);assert.equal(second.url,'/h7port/pk002');
 first.readyState=4;first.status=200;first.responseText='<font>Stan ON</font>';first.onreadystatechange();
 assert.equal(nodes.tu_pk028.innerHTML,first.responseText);assert.notEqual(nodes.tu_pk029?.innerHTML,first.responseText);
 second.readyState=4;second.status=200;second.responseText='<font>Stan OFF</font>';second.onreadystatechange();

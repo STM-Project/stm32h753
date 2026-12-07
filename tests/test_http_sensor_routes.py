@@ -76,14 +76,8 @@ unsigned HTTP_SettingsPortMode(unsigned port);
 const char *HTTP_SettingsPortName(unsigned port, const char *fallback);
 char *HTTP_TEMPLATE_Hidden2(char *out, u8 type, u8 port);
 static char HttpRefr_sdram[2048]="refresh";
-static int lpc_force_json_stream;
-static size_t test_lpc_json(unsigned page,char *out,size_t capacity){
-    return lpc_force_json_stream?0:LPC_SettingsJson(page,out,capacity);
-}
-#define LPC_SettingsJson(...) test_lpc_json(__VA_ARGS__)
-static const char *lpc_test_page,*lpc_test_page2;
 static int lpc_chunk_fail,lpc_panel_missing;
-static const char *test_sd_page(unsigned page){return page==LPC_PANEL_SD_PAGE?(lpc_panel_missing?NULL:test_panel_page):page==2&&lpc_test_page2?lpc_test_page2:lpc_test_page;}
+static const char *test_sd_page(unsigned page){return page==LPC_PANEL_SD_PAGE&&!lpc_panel_missing?test_panel_page:NULL;}
 const char *LPC_StoragePageError(void){return "brak pliku testowego";}
 size_t LPC_StoragePageSize(unsigned page){const char *p=test_sd_page(page);return p?strlen(p):0;}
 size_t LPC_StorageReadPageChunk(unsigned page,size_t expected,size_t offset,char *out,size_t length){
@@ -209,17 +203,14 @@ int main(void) {
     assert(HTTP_REQUEST_STREAM_CHANNELS >= ESP_MAX_HTTP_CONN);
     assert(HTTP_SensorSettingsInit(load, save, persisted) == 0);
     assert(HTTP_SettingsModelInit(NULL, NULL, NULL) == 0);
-    lpc_test_page="<!doctype html><p>SD LPC OK</p>";
-    for(unsigned page=1;page<=LPC_PAGE_COUNT;page++){
-        char path[32];snprintf(path,sizeof path,"/nowa%u",page);
-        request(page%ESP_MAX_HTTP_CONN,path);
-        check_response(page%ESP_MAX_HTTP_CONN,200,"text/html; charset=UTF-8");
-        int slot=slot_for(page%ESP_MAX_HTTP_CONN);
-        body((unsigned)slot,html,sizeof html);assert(!strcmp(html,lpc_test_page));
+    const char *removed[] = {"/lpc", "/nowa1", "/nowa12", "/api/lpcdata", "/api/lpcconfig/1"};
+    for (unsigned i = 0; i < sizeof removed / sizeof removed[0]; ++i) {
+        request(0, removed[i]); check_response(0, 404, "text/html; charset=UTF-8");
     }
-    lpc_test_page=NULL;
-    request(0,"/nowa12");check_response(0,503,"text/html; charset=UTF-8");
+    lpc_panel_missing=1;
+    request(0,"/nowa");check_response(0,503,"text/html; charset=UTF-8");
     body(0,html,sizeof html);assert(strstr(html,"brak pliku testowego"));
+    lpc_panel_missing=0;
     const char *aliases[] = {"/set", "/Set", "/3main"};
     for (unsigned i = 0; i < sizeof aliases / sizeof aliases[0]; ++i) {
         request(0, aliases[i]); check_response(0, 200, "text/html; charset=UTF-8");
@@ -361,9 +352,7 @@ def compile_and_run(harness, runner=None):
                         "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
                         "-I" + str(ROOT / "Application"), "-I" + str(ROOT / "Application/HTTP"), "-I" + str(ROOT / "Application/LPC2148"),
                         "-I" + str(ROOT / "Application/General_Utilities"),
-                        str(test), str(ROOT / "Application/LPC2148/lpc_manifest.c"),
-                        str(ROOT / "Application/LPC2148/lpc_settings.c"),
-                        str(ROOT / "Application/LPC2148/lpc_bridge.c"),
+                        str(test),
                         str(ROOT / "Application/LPC2148/http_lpc_panel.c"),
                         str(ROOT / "Application/LPC2148/http_lpc_assets.c"),
                         str(ROOT / "Application/HTTP/http_request_stream.c"),

@@ -49,10 +49,8 @@ int main(void) {
     HTTP_LpcReadThermometers(lcd,NULL,0);assert(!lcd[0].valid&&!lcd[1].valid&&!lcd[2].valid); }memcpy(HttpRefr_sdram+85,"-12.3",5);memcpy(HttpRefr_sdram+97," 40.5",5);
     request(0,"/api/nowa");body(0,data,sizeof data);
     assert(strstr(data,"\"tenths\":251") && strstr(data,"\"tenths\":-123") && strstr(data,"\"tenths\":405"));
-    /* Active-low: input port 4 has code 0 (ON), port 5 code 2 (ON). */
-    const char *input=strstr(data,"\"port\":4,");const char *state=strstr(input,"\"state\":true");
-    assert(state && state<strchr(input,'}'));
-    input=strstr(data,"\"port\":6,");state=strstr(input,"\"state\":false");assert(state && state<strchr(input,'}'));
+    assert(!strstr(data,"\"state\":true") && !strstr(data,"\"state\":false"));
+    assert(!strstr(data,"\"enabled\":true"));
     for(size_t length=0;length<121;length++)assert(HTTP_LpcPanelJsonFromRefresh(data,sizeof data,HttpRefr_sdram,length));
     memcpy(HttpRefr_sdram+85,"-78.3",5);memcpy(HttpRefr_sdram+97,"-56.0",5);
     request(0,"/api/nowa");body(0,data,sizeof data);
@@ -66,7 +64,9 @@ int main(void) {
     memcpy(HttpRefr_sdram+73,"-05.5",5);HTTP_HandleTarget(1,"/api/nowa",9,NULL);
     body(0,data,sizeof data);assert(strcmp(data,snapshot));assert(strstr(data,"\"tenths\":-55"));
     strcpy(snapshot,data);body(1,data,sizeof data);assert(!strcmp(data,snapshot));
-    request(0,"/mobile/pk001");check_response(0,200,"text/html; charset=UTF-8");
+    uint32_t revision = RELAY_GetStates()->revision;
+    request(0,"/mobile/pk001");assert(RELAY_GetStates()->revision==revision);
+    request(0,"/h7port/pk001");check_response(0,200,"text/html; charset=UTF-8");
     HTTP_LpcPanelJson(data,sizeof data);assert(strstr(data,"\"state\":false,\"requested\":true"));
     assert(HTTP_LpcSetTemperature(1,0,0));assert(HTTP_LpcSetInput(4,0,0));
     HTTP_LpcPanelJson(data,sizeof data);assert(strstr(data,"\"tenths\":null"));

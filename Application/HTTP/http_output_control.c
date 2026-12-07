@@ -6,7 +6,7 @@ int HTTP_OutputControlParse ( const char *target, size_t length, HTTP_OutputComm
 {
 	static const char pwm[] = "/lpc.cgi/n_pwm";
 	static const char save[] = "&n_115_zapisz=";
-	static const char relay[] = "/mobile/pk";
+	static const char relay[] = "/h7port/pk";
 	if ( !target || !command )
 		return 0;
 	*command = ( HTTP_OutputCommand ){ 0 };

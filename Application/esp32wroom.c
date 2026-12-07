@@ -164,11 +164,6 @@ typedef enum
 	WWW_DATA_REFRESH,
 	WWW_LPC_ASSET,
 	WWW_LPC_DATA,
-	WWW_LPC_SD,
-	WWW_LPC_CONFIG,
-	WWW_LPC_SAVE,
-	WWW_LPC_CATALOG,
-	WWW_LPC_LIVE,
 	WWW_OUTPUT_CONTROL,
 	WWW_FAVICON,
 	WWW_SENSOR_SETTING,
@@ -292,9 +287,7 @@ TimerHandle_t xWaitOnSendTimeoutTimer=NULL;
 SDRAM static char httpPageBuff[HTTP_SLOT_COUNT][100000];
 /* One small packet per connection, rather than five complete HTML pages. */
 SDRAM static char httpLpcChunk[HTTP_SLOT_COUNT][LPC_STREAM_BUFFER_SIZE] __attribute__ ( ( aligned ( 32 ) ) );
-#define HTTP_LPC_JSON_STREAM 0x80000000U
 static unsigned httpLpcPage[HTTP_SLOT_COUNT];
-static uint32_t httpLpcJsonHash[HTTP_SLOT_COUNT];
 static uint32_t httpLpcChunkOffset[HTTP_SLOT_COUNT];
 SDRAM static char httpSensorBuff[HTTP_SLOT_COUNT][131072];
 SDRAM static HTTP_RequestStream httpRequestStream;
@@ -336,7 +329,6 @@ static inline void HTTP_ClearSlot ( unsigned slot )
 	httpTxPhase[slot] = 0;
 	httpTxOffset[slot] = 0;
 	httpLpcPage[slot] = 0;
-	httpLpcJsonHash[slot] = 0;
 	httpLpcChunkOffset[slot] = 0;
 	httpRefreshPage[slot] = 0;
 	httpRefreshPrepared[slot] = 0;
@@ -958,58 +950,22 @@ static char* HTTP_SetWeb(int channel, int nrWWW)
 	}
 	case WWW_LPC_ASSET:
 		httpSensorPort[channel] = httpLpcAsset[channel]->storage_page;
-		/* /nowa uses the same bounded SD stream as /nowaN. */
-		/* fall through */
-	case WWW_LPC_SD:
-		DbgVarDma ( 1, 120, "\r\nHTTP LPC: TCP=%u /nowa%u odczyt SD...\r\n", (unsigned) httpPar.que[channel] + 1u, httpSensorPort[channel] );
+		DbgVarDma ( 1, 120, "\r\nHTTP LPC: TCP=%u /nowa odczyt SD...\r\n", (unsigned) httpPar.que[channel] + 1u );
 		httpPar.web[channel][nrPartWWW] = httpLpcChunk[channel];
 		httpPar.siz[channel][nrPartWWW++] = (u32) LPC_StoragePageSize ( httpSensorPort[channel] );
 		if ( !httpPar.siz[channel][0] )
 		{
 			httpResponseStatus[channel] = 503;
-			snprintf ( httpBuff, sizeof httpPageBuff[channel], "<!doctype html><meta charset='UTF-8'><p>Nie wczytano strony z karty SD.</p><p>%s</p><p>Rozpakuj sdcard.zip i skopiuj folder LPC do katalogu glownego karty.</p><a href='/lpc'>Lista stron</a> | <a href='/nowa'>Panel z SD</a>", LPC_StoragePageError () );
-			DbgVarDma ( 1, 200, "\r\nHTTP LPC: /nowa%u BLAD: %s\r\n", httpSensorPort[channel], LPC_StoragePageError () );
+			snprintf ( httpBuff, sizeof httpPageBuff[channel], "<!doctype html><meta charset='UTF-8'><p>Nie wczytano strony z karty SD.</p><p>%s</p><p>Rozpakuj sdcard.zip i skopiuj folder LPC do katalogu glownego karty.</p><a href='/nowa'>Sprobuj ponownie</a>", LPC_StoragePageError () );
+			DbgVarDma ( 1, 200, "\r\nHTTP LPC: /nowa BLAD: %s\r\n", LPC_StoragePageError () );
 			httpPar.web[channel][0] = httpBuff;
 			httpPar.siz[channel][0] = (u32) strlen ( httpBuff );
 		}
 		else
 		{
 			httpLpcPage[channel] = httpSensorPort[channel];
-			DbgVarDma ( 1, 128, "\r\nHTTP LPC: /nowa%u SD OK, %u bajtow do wyslania\r\n", httpSensorPort[channel], (unsigned) httpPar.siz[channel][0] );
+			DbgVarDma ( 1, 128, "\r\nHTTP LPC: /nowa SD OK, %u bajtow do wyslania\r\n", (unsigned) httpPar.siz[channel][0] );
 		}
-		break;
-	case WWW_LPC_CONFIG:
-		httpPar.web[channel][nrPartWWW] = httpBuff;
-		httpPar.siz[channel][nrPartWWW++] = (u32) LPC_SettingsJson ( httpSensorPort[channel], httpBuff, sizeof httpPageBuff[channel] );
-		if ( !httpPar.siz[channel][0] )
-		{
-			size_t total = 0;
-			LPC_SettingsJsonWindow ( httpSensorPort[channel], NULL, 0, 0, &total, &httpLpcJsonHash[channel] );
-			if ( total )
-			{
-				httpLpcPage[channel] = httpSensorPort[channel] | HTTP_LPC_JSON_STREAM;
-				httpPar.web[channel][0] = httpLpcChunk[channel];
-				httpPar.siz[channel][0] = (u32) total;
-			}
-			else
-				httpResponseStatus[channel] = 500;
-		}
-		break;
-	case WWW_LPC_SAVE:
-		snprintf ( httpBuff, sizeof ( httpPageBuff[channel] ), "{\"ok\":%s,\"message\":\"%s\"}", httpResponseStatus[channel] == 200 ? "true" : "false",
-				   httpResponseStatus[channel] == 200 ? "Zapisano ustawienia LPC na karcie SD." : httpResponseStatus[channel] == 503 ? "Nie zapisano. Sprawdz karte SD i pakiet LPC."
-																							  : httpResponseStatus[channel] == 501	 ? "Ta akcja sprzetowa LPC2148 nie jest dostepna w sterowniku STM32H753."
-																																	 : "Nie zapisano. Sprawdz komplet i wartosci formularza." );
-		httpPar.web[channel][nrPartWWW] = httpBuff;
-		httpPar.siz[channel][nrPartWWW++] = (u32) strlen ( httpBuff );
-		break;
-	case WWW_LPC_CATALOG:
-		httpPar.web[channel][nrPartWWW] = httpBuff;
-		httpPar.siz[channel][nrPartWWW++] = (u32) LPC_CatalogRender ( httpBuff, sizeof ( httpPageBuff[channel] ) );
-		break;
-	case WWW_LPC_LIVE:
-		httpPar.web[channel][nrPartWWW] = httpBuff;
-		httpPar.siz[channel][nrPartWWW++] = (u32) HTTP_LpcLegacyJson ( httpBuff, sizeof ( httpPageBuff[channel] ), HttpRefr_sdram, strlen ( HttpRefr_sdram ) );
 		break;
 	case WWW_LPC_DATA:
 		httpPar.web[channel][nrPartWWW] = httpBuff;
@@ -1378,7 +1334,7 @@ static char* HTTP_SetWeb(int channel, int nrWWW)
 		const char *contentType = "text/html; charset=UTF-8";
 		if ( nrWWW == WWW_PANEL_SCRIPT )
 			contentType = "application/javascript; charset=UTF-8";
-		else if ( nrWWW == WWW_PANEL_CONFIG || nrWWW == WWW_LPC_DATA || nrWWW == WWW_LPC_CONFIG || nrWWW == WWW_LPC_SAVE || nrWWW == WWW_LPC_LIVE )
+		else if ( nrWWW == WWW_PANEL_CONFIG || nrWWW == WWW_LPC_DATA )
 			contentType = "application/json; charset=UTF-8";
 		else if ( nrWWW == WWW_LPC_ASSET )
 			contentType = httpLpcAsset[channel]->content_type;
@@ -1409,7 +1365,7 @@ static char* HTTP_SetWeb(int channel, int nrWWW)
  * forms, relay/PWM commands and SD pages never enter this group. */
 static int HTTP_IsRefreshPage ( int page )
 {
-	return page == WWW_DATA_REFRESH || page == WWW_LPC_DATA || page == WWW_LPC_LIVE;
+	return page == WWW_DATA_REFRESH || page == WWW_LPC_DATA;
 }
 
 static void HTTP_PrepareRefresh ( unsigned slot )
@@ -1508,7 +1464,6 @@ static void HTTP_HandleTarget ( unsigned channel, const char *target, size_t len
 	uint16_t settingsInstance = 0;
 	const char *notice = NULL;
 	const HTTP_LpcAsset *asset = HTTP_LpcFindAsset ( target, length );
-	unsigned lpcPage = LPC_ResolvePage ( target, length ), lpcApi = LPC_ResolveSettingsApi ( target, length );
 	(void) context;
 	if ( channel > HTTP_LAN_SLOT )
 		return;
@@ -1621,28 +1576,6 @@ static void HTTP_HandleTarget ( unsigned channel, const char *target, size_t len
 		page = WWW_LPC_ASSET;
 		status = 200;
 	}
-	else if ( lpcPage )
-	{
-		page = WWW_LPC_SD;
-		port = lpcPage;
-		status = 200;
-	}
-	else if ( lpcApi )
-	{
-		page = WWW_LPC_CONFIG;
-		port = lpcApi;
-		status = 200;
-	}
-	else if ( HTTP_TargetEquals ( target, length, "/lpc" ) )
-	{
-		page = WWW_LPC_CATALOG;
-		status = 200;
-	}
-	else if ( HTTP_TargetEquals ( target, length, "/api/lpcdata" ) )
-	{
-		page = WWW_LPC_LIVE;
-		status = 200;
-	}
 	else if ( HTTP_TargetEquals ( target, length, "/api/nowa" ) )
 	{
 		page = WWW_LPC_DATA;
@@ -1670,63 +1603,53 @@ static void HTTP_HandleTarget ( unsigned channel, const char *target, size_t len
 	}
 	else if ( length >= 14 && memcmp ( target, "/lpc.cgi/A117?", 14 ) == 0 )
 	{
-		int lpcStatus = LPC_ApplyTarget ( target, length, &lpcPage );
-		if ( lpcStatus )
+		int result = HTTP_SettingsApplyTarget ( target, length, &settingsPage, &settingsInstance );
+		/* A failed boot-time SD read previously left the save callback unset.
+	 * Load existing settings before retrying, so other saved fields survive. */
+		if ( result == HTTP_SETTINGS_STORAGE_ERROR && HTTP_SettingsStorageRetryLoad () )
+			result = HTTP_SettingsApplyTarget ( target, length, &settingsPage, &settingsInstance );
+		if ( result != HTTP_SETTINGS_NOT_HANDLED )
 		{
-			page = WWW_LPC_SAVE;
-			status = lpcStatus;
-			port = lpcPage;
+			if ( settingsPage )
+			{
+				page = strcmp ( settingsPage->route, "/set" ) == 0 ? WWW_MAIN_SETTING : WWW_OTHER_SETTING;
+				status = result == HTTP_SETTINGS_SAVED ? 200 : result == HTTP_SETTINGS_STORAGE_ERROR ? 503
+																									 : 400;
+				notice = result == HTTP_SETTINGS_SAVED ? "<p style='color:#eee'>Zapisano ustawienia.</p>" : result == HTTP_SETTINGS_STORAGE_ERROR ? "<p style='color:#eee'>Nie zapisano ustawien. Sprawdz karte SD.</p>"
+																																				  : "<p style='color:#eee'>Nie zapisano: sprawdz wartosci formularza.</p>";
+				if ( page == WWW_OTHER_SETTING )
+					notice = result == HTTP_SETTINGS_SAVED ? "Zapisano ustawienia." : result == HTTP_SETTINGS_STORAGE_ERROR ? "Nie zapisano ustawien. Sprawdz karte SD."
+																															: "Nie zapisano: sprawdz wartosci formularza.";
+				if ( result == HTTP_SETTINGS_STORAGE_ERROR )
+				{
+					const char *message = HTTP_SettingsStorageGetErrorMessage ();
+					if ( page == WWW_MAIN_SETTING )
+					{
+						snprintf ( httpStorageNotice[channel], sizeof httpStorageNotice[channel], "<p style='color:#eee'>%s</p>", message );
+						notice = httpStorageNotice[channel];
+					}
+					else
+						notice = message;
+				}
+				if ( result == HTTP_SETTINGS_SAVED )
+					HTTP_SettingsBindingsCommitted ( settingsPage, settingsInstance );
+			}
+			else
+				status = 400;
 		}
 		else
 		{
-			int result = HTTP_SettingsApplyTarget ( target, length, &settingsPage, &settingsInstance );
-			/* A failed boot-time SD read previously left the save callback unset.
-		 * Load existing settings before retrying, so other saved fields survive. */
-			if ( result == HTTP_SETTINGS_STORAGE_ERROR && HTTP_SettingsStorageRetryLoad () )
-				result = HTTP_SettingsApplyTarget ( target, length, &settingsPage, &settingsInstance );
-			if ( result != HTTP_SETTINGS_NOT_HANDLED )
+			result = HTTP_SensorSettingsApplyTarget ( target, length, &port );
+			if ( port >= 1 && port <= HTTP_SENSOR_PORT_COUNT )
 			{
-				if ( settingsPage )
-				{
-					page = strcmp ( settingsPage->route, "/set" ) == 0 ? WWW_MAIN_SETTING : WWW_OTHER_SETTING;
-					status = result == HTTP_SETTINGS_SAVED ? 200 : result == HTTP_SETTINGS_STORAGE_ERROR ? 503
-																										 : 400;
-					notice = result == HTTP_SETTINGS_SAVED ? "<p style='color:#eee'>Zapisano ustawienia.</p>" : result == HTTP_SETTINGS_STORAGE_ERROR ? "<p style='color:#eee'>Nie zapisano ustawien. Sprawdz karte SD.</p>"
-																																					  : "<p style='color:#eee'>Nie zapisano: sprawdz wartosci formularza.</p>";
-					if ( page == WWW_OTHER_SETTING )
-						notice = result == HTTP_SETTINGS_SAVED ? "Zapisano ustawienia." : result == HTTP_SETTINGS_STORAGE_ERROR ? "Nie zapisano ustawien. Sprawdz karte SD."
-																																: "Nie zapisano: sprawdz wartosci formularza.";
-					if ( result == HTTP_SETTINGS_STORAGE_ERROR )
-					{
-						const char *message = HTTP_SettingsStorageGetErrorMessage ();
-						if ( page == WWW_MAIN_SETTING )
-						{
-							snprintf ( httpStorageNotice[channel], sizeof httpStorageNotice[channel], "<p style='color:#eee'>%s</p>", message );
-							notice = httpStorageNotice[channel];
-						}
-						else
-							notice = message;
-					}
-					if ( result == HTTP_SETTINGS_SAVED )
-						HTTP_SettingsBindingsCommitted ( settingsPage, settingsInstance );
-				}
-				else
-					status = 400;
+				page = WWW_SENSOR_SETTING;
+				status = result == HTTP_SENSOR_SETTINGS_SAVED ? 200 : result == HTTP_SENSOR_SETTINGS_STORAGE_ERROR ? 503
+																												   : 400;
+				notice = result == HTTP_SENSOR_SETTINGS_SAVED ? "Zapisano ustawienia." : result == HTTP_SENSOR_SETTINGS_STORAGE_ERROR ? "Nie zapisano ustawien. Sprawdz karte SD."
+																																	  : "Nie zapisano: sprawdz progi, histereze i czas zwloki.";
 			}
 			else
-			{
-				result = HTTP_SensorSettingsApplyTarget ( target, length, &port );
-				if ( port >= 1 && port <= HTTP_SENSOR_PORT_COUNT )
-				{
-					page = WWW_SENSOR_SETTING;
-					status = result == HTTP_SENSOR_SETTINGS_SAVED ? 200 : result == HTTP_SENSOR_SETTINGS_STORAGE_ERROR ? 503
-																													   : 400;
-					notice = result == HTTP_SENSOR_SETTINGS_SAVED ? "Zapisano ustawienia." : result == HTTP_SENSOR_SETTINGS_STORAGE_ERROR ? "Nie zapisano ustawien. Sprawdz karte SD."
-																																		  : "Nie zapisano: sprawdz progi, histereze i czas zwloki.";
-				}
-				else
-					status = 400;
-			}
+				status = 400;
 		}
 	}
 	else if ( HTTP_TargetEquals ( target, length, "/TME.txt" ) )
@@ -1808,14 +1731,6 @@ int CheckReadyToSendChnl ( int chnlPrev )
 static size_t HTTP_ReadLpcPart ( unsigned slot, size_t length )
 {
 	unsigned part = httpPar.nrWeb[slot];
-	if ( httpLpcPage[slot] & HTTP_LPC_JSON_STREAM )
-	{
-		size_t total = 0;
-		uint32_t hash = 0;
-		size_t got = LPC_SettingsJsonWindow ( httpLpcPage[slot] & ~HTTP_LPC_JSON_STREAM,
-			httpLpcChunk[slot], length, httpTxOffset[slot], &total, &hash );
-		return total == httpPar.siz[slot][part] && hash == httpLpcJsonHash[slot] ? got : 0;
-	}
 	return LPC_StorageReadPageChunk ( httpLpcPage[slot], httpPar.siz[slot][part],
 		httpTxOffset[slot], httpLpcChunk[slot], length );
 }
@@ -2340,7 +2255,6 @@ static void HTTP_InitPageData ( void )
 	HTTP_SensorStorageInit ();
 	HTTP_SettingsStorageInit ();
 	HTTP_SettingsBindingsApply ();
-	LPC_StorageInit ();
 	HTTP_ClearSlot ( HTTP_LAN_SLOT );
 	strcpy ( HttpRefr_sdram, HttpRefr );
 }

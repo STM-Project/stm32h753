@@ -211,7 +211,7 @@ with tempfile.TemporaryDirectory() as d:
  (p/'wwwPages.h').write_text(mode+'\nunsigned HTTP_SettingsPortMode(unsigned);\nconst char*HTTP_SettingsPortName(unsigned,const char*);\n')
  (p/'http_sensor_lcd.h').write_text('void HTTP_SensorLCDWake(void);\n')
  (p/'FreeRTOS.h').write_text('void enter(void);void leave(void);\n#define taskENTER_CRITICAL() enter()\n#define taskEXIT_CRITICAL() leave()\n')
- (p/'task.h').write_text('')
+ (p/'task.h').write_text('#include <stdint.h>\ntypedef uint32_t TickType_t;\n#define pdMS_TO_TICKS(ms) (ms)\nstatic TickType_t test_tick;\nstatic inline TickType_t xTaskGetTickCount(void){return test_tick;}\nstatic inline void vTaskDelay(TickType_t ticks){test_tick+=ticks;}\n')
  (p/'test.c').write_text(C)
  subprocess.run(['gcc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I'+d,'-I'+str(ROOT/'Application/HTTP'),'-I'+str(ROOT/'Application'),str(p/'test.c'),str(p/'relay_states.c'),str(p/'http_settings_model.c'),str(p/'http_settings_catalog.c'),'-o',str(p/'test')],check=True)
  subprocess.run([str(p/'test')],check=True)

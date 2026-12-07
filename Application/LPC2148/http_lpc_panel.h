@@ -45,7 +45,6 @@ int HTTP_LpcOutputStateFromRefresh ( const char *refresh, size_t length, unsigne
 size_t HTTP_LpcPanelJsonFromRefresh ( char *out, size_t capacity,
 									  const char *refresh, size_t length );
 
-size_t HTTP_LpcLegacyJson ( char *out, size_t capacity, const char *refresh, size_t length );
 
 typedef struct
 {

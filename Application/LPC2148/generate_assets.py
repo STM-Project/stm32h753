@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Generate the SD panel route metadata; HTML is packaged by build_pages.py. Run with --check in CI."""
+"""Build the read-only thermometer page and its SD package."""
 import argparse
 import base64
 import json
 import re
+import zipfile
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 WEB = ROOT / 'Application/LPC2148/web'
 OUT = ROOT / 'Application/LPC2148/http_lpc_assets.c'
+PACKAGE = OUT.with_name('sdcard.zip')
 MIME = {'.html':'text/html; charset=UTF-8','.js':'application/javascript; charset=UTF-8',
         '.css':'text/css; charset=UTF-8','.svg':'image/svg+xml','.png':'image/png','.gif':'image/gif'}
 def build_html():
@@ -43,10 +45,25 @@ def generate():
         'const HTTP_LpcAsset *HTTP_LpcFindAsset ( const char *path, size_t length )', '{',
         '\treturn path && length == 5u && !memcmp ( path, "/nowa", 5u ) ? &asset : NULL;', '}', ''])
 def main():
-    parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--check',action='store_true');args=parser.parse_args()
-    text=generate()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--check', action='store_true')
+    args = parser.parse_args()
+    text = generate()
+    html = build_html().encode('utf-8')
+    path = 'LPC/NOWA.HTM'
     if args.check:
-        if not OUT.exists() or OUT.read_text()!=text:raise SystemExit('Stale LPC panel assets')
-    else:OUT.write_text(text)
-    print('PASS: LPC SD route metadata matches sources.')
-if __name__=='__main__':main()
+        if not OUT.exists() or OUT.read_text() != text:
+            raise SystemExit('Stale LPC panel route metadata')
+        with zipfile.ZipFile(PACKAGE) as package:
+            if package.namelist() != [path] or package.read(path) != html:
+                raise SystemExit('Stale LPC thermometer SD package')
+    else:
+        OUT.write_text(text)
+        entry = zipfile.ZipInfo(path)
+        with zipfile.ZipFile(PACKAGE, 'w') as package:
+            package.writestr(entry, html, compress_type=zipfile.ZIP_DEFLATED)
+    print('PASS: LPC thermometer route and SD package match sources.')
+
+
+if __name__ == '__main__':
+    main()

@@ -1,5 +1,4 @@
 #include "http_lpc_panel.h"
-#include "lpc_pages.h"
 #include "../HTTP/http_sensor_settings.h"
 #include "../HTTP/http_settings_model.h"
 #include "../relay_states.h"
@@ -138,10 +137,7 @@ void HTTP_LpcReadThermometers ( HTTP_LpcThermometer out[3], const char *refresh,
 	{
 		unsigned port = HTTP_LpcTemperaturePorts[i];
 		const HttpSensorSettings *settings = HTTP_SensorSettingsGet ( port, 0 );
-		char key[48];
-		snprintf ( key, sizeof key, "n_txtval%03u", port );
-		const char *name = LPC_GetSavedSetting ( key );
-		snprintf ( out[i].name, sizeof out[i].name, "%s", name ? name : settings ? settings->name
+		snprintf ( out[i].name, sizeof out[i].name, "%s", settings ? settings->name
 																				 : "Temperatura" );
 		out[i].port = port;
 		out[i].minimum = settings ? settings->min1 : -100;
@@ -151,22 +147,19 @@ void HTTP_LpcReadThermometers ( HTTP_LpcThermometer out[3], const char *refresh,
 		out[i].tenths = (int16_t) measured;
 	}
 }
-static size_t panel_json ( char *out, size_t capacity, const char *refresh, size_t length, int all )
+static size_t panel_json ( char *out, size_t capacity, const char *refresh, size_t length )
 {
 	if ( !out || !capacity )
 		return 0;
 	Writer w = { out, capacity, 0, 0 };
 	out[0] = 0;
 	append ( &w, "{\"temperatures\":[" );
-	for ( unsigned i = 0; i < ( all ? 20u : HTTP_LPC_TEMPERATURE_COUNT ); i++ )
+	for ( unsigned i = 0; i < HTTP_LPC_TEMPERATURE_COUNT; i++ )
 	{
-		unsigned port = all ? i + 1u : HTTP_LpcTemperaturePorts[i];
+		unsigned port = HTTP_LpcTemperaturePorts[i];
 		const HttpSensorSettings *s = HTTP_SensorSettingsGet ( port, 0 );
-		char key[48];
-		snprintf ( key, sizeof key, "n_txtval%03u", port );
-		const char *saved_name = LPC_GetSavedSetting ( key );
 		append ( &w, "%s{\"port\":%u,\"name\":", i ? "," : "", port );
-		string ( &w, saved_name ? saved_name : s ? s->name
+		string ( &w, s ? s->name
 												 : "Temperatura" );
 		append ( &w, ",\"tenths\":" );
 		int measured = 0;
@@ -180,38 +173,30 @@ static size_t panel_json ( char *out, size_t capacity, const char *refresh, size
 		append ( &w, ",\"min\":%d,\"max\":%d}", s ? s->min1 : -100, s ? s->max1 : 500 );
 	}
 	append ( &w, "],\"inputs\":[" );
-	static const uint8_t inputs[] = { 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 17, 18, 19, 20 };
-	for ( unsigned i = 0; i < ( all ? sizeof ( inputs ) : HTTP_LPC_INPUT_COUNT ); i++ )
+	for ( unsigned i = 0; i < HTTP_LPC_INPUT_COUNT; i++ )
 	{
-		unsigned port = all ? inputs[i] : HTTP_LpcInputPorts[i];
-		char key[48];
-		snprintf ( key, sizeof key, "n_txtwe%03u", i + 1u );
-		const char *label = LPC_GetSavedSetting ( key );
+		unsigned port = HTTP_LpcInputPorts[i];
 		append ( &w, "%s{\"port\":%u,\"name\":", i ? "," : "", port );
-		string ( &w, label ? label : port_field ( port, 0 ) );
-		int state = refresh ? refresh_state ( refresh, length, 39u + ( port <= 14u ? port - 1u : port - 3u ), 1 ) : !HTTP_LpcMeasurementsData.input_valid[i] ? -1
-																																							 : HTTP_LpcMeasurementsData.input_on[i];
+		string ( &w, port_field ( port, 0 ) );
+		int state = refresh || !HTTP_LpcMeasurementsData.input_valid[i] ? -1
+			: HTTP_LpcMeasurementsData.input_on[i];
 		append ( &w, ",\"state\":%s}", state < 0 ? "null" : state ? "true"
 																  : "false" );
 	}
 	append ( &w, "],\"outputs\":[" );
-	for ( unsigned i = 0; i < ( all ? RELAY_OUTPUT_COUNT : HTTP_LPC_OUTPUT_COUNT ); i++ )
+	for ( unsigned i = 0; i < HTTP_LPC_OUTPUT_COUNT; i++ )
 	{
-		unsigned port = all ? RELAY_GetStates ()->outputs[i].port : HTTP_LpcOutputPorts[i];
+		unsigned port = HTTP_LpcOutputPorts[i];
 		const RelayState *s = RELAY_GetState ( port );
 		const char *mode = port_field ( port, 1 );
-		int enabled = mode && ( strtoul ( mode, NULL, 10 ) == 0 || strtoul ( mode, NULL, 10 ) == 8 );
-		char key[48];
-		snprintf ( key, sizeof key, "n_pktxt%03u", i + 1u );
-		const char *label = LPC_GetSavedSetting ( key );
+		int enabled = !refresh && mode && ( strtoul ( mode, NULL, 10 ) == 0 || strtoul ( mode, NULL, 10 ) == 8 );
 		append ( &w, "%s{\"port\":%u,\"command\":%u,\"name\":", i ? "," : "", port, i + 1 );
-		string ( &w, label ? label : port_field ( port, 0 ) );
-		int state = refresh ? HTTP_LpcOutputStateFromRefresh ( refresh, length, port ) : s && s->valid ? s->on
-																									   : -1;
+		string ( &w, port_field ( port, 0 ) );
+		int state = !refresh && s && s->valid ? s->on : -1;
 		append ( &w, ",\"state\":%s,\"requested\":%s,\"enabled\":%s}",
 				 state < 0 ? "null" : state ? "true"
 											: "false",
-				 !s || !s->request_valid ? "null" : s->requested_on ? "true"
+				 refresh || !s || !s->request_valid ? "null" : s->requested_on ? "true"
 																	: "false",
 				 enabled ? "true" : "false" );
 	}
@@ -226,16 +211,11 @@ static size_t panel_json ( char *out, size_t capacity, const char *refresh, size
 
 size_t HTTP_LpcPanelJson ( char *out, size_t capacity )
 {
-	return panel_json ( out, capacity, NULL, 0, 0 );
+	return panel_json ( out, capacity, NULL, 0 );
 }
 size_t HTTP_LpcPanelJsonFromRefresh ( char *out, size_t capacity, const char *refresh, size_t length )
 {
 	/* A missing refresh snapshot must not silently select the separate
      * direct-publication data source. */
-	return panel_json ( out, capacity, refresh ? refresh : "", refresh ? length : 0, 0 );
-}
-
-size_t HTTP_LpcLegacyJson ( char *out, size_t capacity, const char *refresh, size_t length )
-{
-	return panel_json ( out, capacity, refresh ? refresh : "", refresh ? length : 0, 1 );
+	return panel_json ( out, capacity, refresh ? refresh : "", refresh ? length : 0 );
 }

@@ -76,7 +76,7 @@ const assert = require('assert');
 	await slider.evaluate(n=>{n.value='73';n.dispatchEvent(new Event('input',{bubbles:true}));n.dispatchEvent(new Event('change',{bubbles:true}));});
 	await page.waitForFunction(async()=> (await (await fetch('/api/panel-config')).json()).ports[20][2]===73);
 	// Relay command is preserved too.
-	const relayResponse=page.waitForResponse(r=>r.url().includes('/mobile/pk001'));
+	const relayResponse=page.waitForResponse(r=>r.url().includes('/h7port/pk001'));
 	await page.locator('#tu_pk028').click();
 	assert.equal((await relayResponse).status(),200);
 	await open('/set','select[data-http-mode="005"]');

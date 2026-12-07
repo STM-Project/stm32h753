@@ -1123,19 +1123,19 @@ if(controlPort==33) document.getElementById(\"tu_pk033\").innerHTML=xmlhttp.resp
 }\r\n\
 }\r\n\
 }\r\n\
-if(controlPort==21) xmlhttp.open(\"GET\",\"/mobile/pk011\", true);\r\n\
-if(controlPort==22) xmlhttp.open(\"GET\",\"/mobile/pk012\", true);\r\n\
-if(controlPort==23) xmlhttp.open(\"GET\",\"/mobile/pk013\", true);\r\n\
-if(controlPort==24) xmlhttp.open(\"GET\",\"/mobile/pk007\", true);\r\n\
-if(controlPort==25) xmlhttp.open(\"GET\",\"/mobile/pk008\", true);\r\n\
-if(controlPort==26) xmlhttp.open(\"GET\",\"/mobile/pk009\", true);\r\n\
-if(controlPort==27) xmlhttp.open(\"GET\",\"/mobile/pk010\", true);\r\n\
-if(controlPort==28) xmlhttp.open(\"GET\",\"/mobile/pk001\", true);\r\n\
-if(controlPort==29) xmlhttp.open(\"GET\",\"/mobile/pk002\", true);\r\n\
-if(controlPort==30) xmlhttp.open(\"GET\",\"/mobile/pk003\", true);\r\n\
-if(controlPort==31) xmlhttp.open(\"GET\",\"/mobile/pk004\", true);\r\n\
-if(controlPort==32) xmlhttp.open(\"GET\",\"/mobile/pk005\", true);\r\n\
-if(controlPort==33) xmlhttp.open(\"GET\",\"/mobile/pk006\", true);\r\n\
+if(controlPort==21) xmlhttp.open(\"GET\",\"/h7port/pk011\", true);\r\n\
+if(controlPort==22) xmlhttp.open(\"GET\",\"/h7port/pk012\", true);\r\n\
+if(controlPort==23) xmlhttp.open(\"GET\",\"/h7port/pk013\", true);\r\n\
+if(controlPort==24) xmlhttp.open(\"GET\",\"/h7port/pk007\", true);\r\n\
+if(controlPort==25) xmlhttp.open(\"GET\",\"/h7port/pk008\", true);\r\n\
+if(controlPort==26) xmlhttp.open(\"GET\",\"/h7port/pk009\", true);\r\n\
+if(controlPort==27) xmlhttp.open(\"GET\",\"/h7port/pk010\", true);\r\n\
+if(controlPort==28) xmlhttp.open(\"GET\",\"/h7port/pk001\", true);\r\n\
+if(controlPort==29) xmlhttp.open(\"GET\",\"/h7port/pk002\", true);\r\n\
+if(controlPort==30) xmlhttp.open(\"GET\",\"/h7port/pk003\", true);\r\n\
+if(controlPort==31) xmlhttp.open(\"GET\",\"/h7port/pk004\", true);\r\n\
+if(controlPort==32) xmlhttp.open(\"GET\",\"/h7port/pk005\", true);\r\n\
+if(controlPort==33) xmlhttp.open(\"GET\",\"/h7port/pk006\", true);\r\n\
 xmlhttp.send();\r\n\
 }\r\n\
 function xpk021(){nr_pwm=21;loadXMLDoc_PK();}\r\n\
@@ -1776,12 +1776,12 @@ if(controlPort==33) document.getElementById(\"tu_pk033\").innerHTML=xmlhttp.resp
 }\r\n\
 }\r\n\
 }\r\n\
-if(controlPort==28) xmlhttp.open(\"GET\",\"/mobile/pk001\", true);\r\n\
-if(controlPort==21) xmlhttp.open(\"GET\",\"/mobile/pk011\", true);\r\n\
-if(controlPort==22) xmlhttp.open(\"GET\",\"/mobile/pk012\", true);\r\n\
-if(controlPort==23) xmlhttp.open(\"GET\",\"/mobile/pk013\", true);\r\n\
-if(controlPort==24) xmlhttp.open(\"GET\",\"/mobile/pk007\", true);\r\n\
-if(controlPort==33) xmlhttp.open(\"GET\",\"/mobile/pk006\", true);\r\n\
+if(controlPort==28) xmlhttp.open(\"GET\",\"/h7port/pk001\", true);\r\n\
+if(controlPort==21) xmlhttp.open(\"GET\",\"/h7port/pk011\", true);\r\n\
+if(controlPort==22) xmlhttp.open(\"GET\",\"/h7port/pk012\", true);\r\n\
+if(controlPort==23) xmlhttp.open(\"GET\",\"/h7port/pk013\", true);\r\n\
+if(controlPort==24) xmlhttp.open(\"GET\",\"/h7port/pk007\", true);\r\n\
+if(controlPort==33) xmlhttp.open(\"GET\",\"/h7port/pk006\", true);\r\n\
 xmlhttp.send();\r\n\
 }\r\n\
 function xpk028(){controlPort=28;loadXMLDoc_PK();}\r\n\
@@ -2713,19 +2713,19 @@ const char HttpStructMainReadPanel2[] =
 	"}\r\n"
 	"}\r\n"
 	"}\r\n"
-	"if(controlPort==21) xmlhttp.open(\"GET\",\"/mobile/pk011\", true);\r\n"
-	"if(controlPort==22) xmlhttp.open(\"GET\",\"/mobile/pk012\", true);\r\n"
-	"if(controlPort==23) xmlhttp.open(\"GET\",\"/mobile/pk013\", true);\r\n"
-	"if(controlPort==24) xmlhttp.open(\"GET\",\"/mobile/pk007\", true);\r\n"
-	"if(controlPort==25) xmlhttp.open(\"GET\",\"/mobile/pk008\", true);\r\n"
-	"if(controlPort==26) xmlhttp.open(\"GET\",\"/mobile/pk009\", true);\r\n"
-	"if(controlPort==27) xmlhttp.open(\"GET\",\"/mobile/pk010\", true);\r\n"
-	"if(controlPort==28) xmlhttp.open(\"GET\",\"/mobile/pk001\", true);\r\n"
-	"if(controlPort==29) xmlhttp.open(\"GET\",\"/mobile/pk002\", true);\r\n"
-	"if(controlPort==30) xmlhttp.open(\"GET\",\"/mobile/pk003\", true);\r\n"
-	"if(controlPort==31) xmlhttp.open(\"GET\",\"/mobile/pk004\", true);\r\n"
-	"if(controlPort==32) xmlhttp.open(\"GET\",\"/mobile/pk005\", true);\r\n"
-	"if(controlPort==33) xmlhttp.open(\"GET\",\"/mobile/pk006\", true);\r\n"
+	"if(controlPort==21) xmlhttp.open(\"GET\",\"/h7port/pk011\", true);\r\n"
+	"if(controlPort==22) xmlhttp.open(\"GET\",\"/h7port/pk012\", true);\r\n"
+	"if(controlPort==23) xmlhttp.open(\"GET\",\"/h7port/pk013\", true);\r\n"
+	"if(controlPort==24) xmlhttp.open(\"GET\",\"/h7port/pk007\", true);\r\n"
+	"if(controlPort==25) xmlhttp.open(\"GET\",\"/h7port/pk008\", true);\r\n"
+	"if(controlPort==26) xmlhttp.open(\"GET\",\"/h7port/pk009\", true);\r\n"
+	"if(controlPort==27) xmlhttp.open(\"GET\",\"/h7port/pk010\", true);\r\n"
+	"if(controlPort==28) xmlhttp.open(\"GET\",\"/h7port/pk001\", true);\r\n"
+	"if(controlPort==29) xmlhttp.open(\"GET\",\"/h7port/pk002\", true);\r\n"
+	"if(controlPort==30) xmlhttp.open(\"GET\",\"/h7port/pk003\", true);\r\n"
+	"if(controlPort==31) xmlhttp.open(\"GET\",\"/h7port/pk004\", true);\r\n"
+	"if(controlPort==32) xmlhttp.open(\"GET\",\"/h7port/pk005\", true);\r\n"
+	"if(controlPort==33) xmlhttp.open(\"GET\",\"/h7port/pk006\", true);\r\n"
 	"xmlhttp.send();\r\n"
 	"}\r\n"
 	"function xpk021(){nr_pwm=21;loadXMLDoc_PK();}\r\n"

@@ -21,7 +21,7 @@ logiczny Sandwitch, nie numer pinu STM32.
 
 Żądania z obu stron (`/main` i `/set`) automatycznie aktualizują tę strukturę:
 
-* `/mobile/pk001` przełącza żądany stan portu 28 (PK1). Kolejne numery 001–013
+* `/h7port/pk001` przełącza żądany stan portu 28 (PK1). Kolejne numery 001–013
   odpowiadają kolejności `outputs[]` opisanej powyżej.
 * `/lpc.cgi/n_pwm1=37&n_115_zapisz=` zapisuje 37% dla portu 21; `n_pwm2` oznacza
   port 22, a `n_pwm3` port 23. Akceptowany zakres wynosi 0–100%.
