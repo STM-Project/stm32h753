@@ -44,7 +44,7 @@ typedef struct
 	size_t length;
 	uint32_t sms_started;
 	int overflow, pending_sms, sim_ready;
-	int registered, registration_denied, ceer_pending;
+	int registered, searching, registration_denied, ceer_pending;
 } G510Parser;
 
 enum G510Event { G510_NO_EVENT, G510_LINE, G510_PROMPT, G510_UART_ERROR };
@@ -349,6 +349,7 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 			parser->ceer_pending = 1;
 		parser->registration_denied = status == 3U;
 		parser->registered = status == 1U || status == 5U;
+		parser->searching = status == 2U;
 		const char *state = status == 1U ? "siec macierzysta" : status == 5U ? "roaming" :
 		                    status == 2U ? "szukanie sieci" : status == 3U ? "odmowa rejestracji" :
 		                    status == 0U ? "niezarejestrowany" : "nieznany stan";
@@ -564,11 +565,16 @@ static void G510_Task(void *argument)
 			}
 			if (sim_ready &&
 			    G510_Exchange(uart, &parser, "AT+CREG?", NULL, 0, G510_INIT_TIMEOUT, "+CREG:") == G510_OK &&
-			    parser.registered && !configured && !parser.ceer_pending)
+			    !parser.ceer_pending)
 			{
-				configured = G510_ConfigureRegisteredModem(uart, &parser) == G510_OK;
-				DbgDma(1, configured ? "\r\n[GSM] Zarejestrowany, odbior SMS gotowy" :
-				                       "\r\n[GSM] Blad konfiguracji SMS, ponowie probe");
+				if (parser.searching)
+					G510_Exchange(uart, &parser, "AT+CSQ", NULL, 0, G510_INIT_TIMEOUT, "+CSQ:");
+				else if (parser.registered && !configured)
+				{
+					configured = G510_ConfigureRegisteredModem(uart, &parser) == G510_OK;
+					DbgDma(1, configured ? "\r\n[GSM] Zarejestrowany, odbior SMS gotowy" :
+					                       "\r\n[GSM] Blad konfiguracji SMS, ponowie probe");
+				}
 			}
 			last_poll = HAL_GetTick();
 		}
