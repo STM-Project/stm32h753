@@ -536,6 +536,13 @@ static void G510_Task(void *argument)
 			                           G510_INIT_TIMEOUT, "+CEER:");
 			if (result != G510_OK)
 				DbgVarDma(1, 120, "\r\n[GSM] CEER: brak raportu, wynik=%d", result);
+			if (!gsmDmaError)
+			{
+				result = G510_Exchange(uart, &parser, "AT+CSQ", NULL, 0,
+				                       G510_INIT_TIMEOUT, "+CSQ:");
+				if (result != G510_OK)
+					DbgVarDma(1, 120, "\r\n[GSM] CSQ po odmowie: brak pomiaru, wynik=%d", result);
+			}
 		}
 		else if (xQueueReceive(gsmQueue, &request, 0) == pdPASS)
 		{
