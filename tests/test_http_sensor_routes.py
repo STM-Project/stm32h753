@@ -363,6 +363,7 @@ def compile_and_run(harness, runner=None):
                         str(ROOT / "Application/HTTP/http_settings_catalog.c"),
                         str(ROOT / "Application/HTTP/http_settings_model.c"),
                         str(ROOT / "Application/HTTP/http_settings_page.c"),
+                        str(ROOT / "Application/GSM/gsm_sim_number.c"),
                         str(ROOT / "Application/General_Utilities/mini_printf.c"),
                         "-o", str(executable)], check=True)
         if runner:

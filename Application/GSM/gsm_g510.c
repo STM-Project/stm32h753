@@ -1,4 +1,5 @@
 #include "gsm.h"
+#include "gsm_sim_number.h"
 #include "queue.h"
 #include "task.h"
 #include "_debug.h"
@@ -44,7 +45,7 @@ typedef struct
 	size_t length;
 	uint32_t sms_started;
 	int overflow, pending_sms, sim_ready;
-	int registered, searching, registration_denied, ceer_pending;
+	int registered, searching, registration_denied, ceer_pending, sim_number_checked;
 } G510Parser;
 
 enum G510Event { G510_NO_EVENT, G510_LINE, G510_PROMPT, G510_UART_ERROR };
@@ -336,6 +337,7 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 		parser->pending_sms = 1;
 		return G510_NO_EVENT;
 	}
+	GSM_SimNumberCapture(parser->line);
 	if (!strncmp(parser->line, "+CPIN:", 6))
 		parser->sim_ready = !strcmp(parser->line, "+CPIN: READY");
 	if (!strncmp(parser->line, "+CREG:", 6))
@@ -429,6 +431,8 @@ static int G510_PrepareSim(UART_HandleTypeDef *uart, G510Parser *parser)
 	/* Leave SIM PIN entry to an explicit command from the application. */
 	static const char *const required[] = { "AT", "ATE0", "AT+CPIN?" };
 	parser->sim_ready = 0;
+	parser->sim_number_checked = 0;
+	GSM_SimNumberClear();
 	for (unsigned i = 0; i < sizeof required / sizeof required[0]; ++i)
 	{
 		const char *command = required[i];
@@ -455,7 +459,7 @@ static int G510_ConfigureRegisteredModem(UART_HandleTypeDef *uart, G510Parser *p
 			return result;
 	}
 	static const char *const optional[] = {
-		"AT+COPS?", "AT+CNUM", "AT+CSMP=49,167", "AT+CSQ", "AT+CCLK?"
+		"AT+COPS?", "AT+CSMP=49,167", "AT+CSQ", "AT+CCLK?"
 	};
 	for (unsigned i = 0; i < sizeof optional / sizeof optional[0]; ++i)
 		G510_Exchange(uart, parser, optional[i], NULL, 0, G510_INIT_TIMEOUT, NULL);
@@ -574,6 +578,11 @@ static void G510_Task(void *argument)
 					configured = G510_ConfigureRegisteredModem(uart, &parser) == G510_OK;
 					DbgDma(1, configured ? "\r\n[GSM] Zarejestrowany, odbior SMS gotowy" :
 					                       "\r\n[GSM] Blad konfiguracji SMS, ponowie probe");
+				}
+				if (!parser.sim_number_checked && !parser.ceer_pending)
+				{
+					parser.sim_number_checked = 1;
+					G510_Exchange(uart, &parser, "AT+CNUM", NULL, 0, G510_INIT_TIMEOUT, NULL);
 				}
 			}
 			last_poll = HAL_GetTick();

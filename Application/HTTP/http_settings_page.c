@@ -4,6 +4,7 @@
  */
 #include "http_settings_page.h"
 #include "http_settings_model.h"
+#include "GSM/gsm_sim_number.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -387,6 +388,13 @@ static void PagePlaceholder ( SettingsWriter *writer, const char *token )
 	if ( strcmp ( token, "LOGIC" ) == 0 )
 	{
 		SettingsLogicRender ( writer );
+		return;
+	}
+	if ( strcmp ( token, "SIM_NUMBER" ) == 0 )
+	{
+		char number[GSM_SIM_NUMBER_CAPACITY];
+		GSM_SimNumberRead ( number );
+		PageEscape ( writer, number[0] ? number : "Brak numeru z karty SIM" );
 		return;
 	}
 	if ( strcmp ( token, "EMAIL_STATUS" ) == 0 )

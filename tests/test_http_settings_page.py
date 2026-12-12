@@ -200,6 +200,7 @@ def main():
                           "unsigned HTTP_SettingsPortMode(unsigned port) { return port % 14; }\n")
         sources = [str(ROOT / "Application/HTTP" / file) for file in
                    ("http_settings_catalog.c", "http_settings_model.c", "http_settings_page.c")]
+        sources.append(str(ROOT / "Application/GSM/gsm_sim_number.c"))
         flags = ["gcc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "Application"), "-I" + str(ROOT / "Application/HTTP")]
         binary = tmp / "settings.so"
         subprocess.run(flags + ["-shared", "-fPIC", str(common)] + sources + ["-o", str(binary)], check=True)
@@ -291,6 +292,19 @@ def main():
                     assert len(fields) == 92
                     assert values["n_s_SigWy"] == str(instance - 1)
                     assert html.count('id="myCanvas"') == 1
+
+        page = pages["/gsm"]
+        library.GSM_SimNumberCapture.argtypes = [C.c_char_p]
+        library.GSM_SimNumberCapture.restype = None
+        library.GSM_SimNumberClear.restype = None
+        library.GSM_SimNumberClear()
+        library.GSM_SimNumberCapture(b'+CNUM: "SIM","123x",129')
+        assert 'value="Brak numeru z karty SIM" readonly' in render(library, page, 0)
+        library.GSM_SimNumberCapture(b'+CNUM: "SIM, main","+48123456789",145')
+        library.GSM_SimNumberCapture(b'+CNUM: ,"000",129')
+        assert 'value="+48123456789" readonly' in render(library, page, 0)
+        library.GSM_SimNumberClear()
+        assert 'value="Brak numeru z karty SIM" readonly' in render(library, page, 0)
 
         # A real form save must safely escape text/notice, and never reflect a secret.
         reset()

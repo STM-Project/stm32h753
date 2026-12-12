@@ -1,4 +1,5 @@
 #include "gsm_a7672e.h"
+#include "gsm_sim_number.h"
 #include "queue.h"
 #include "task.h"
 #include "_debug.h"
@@ -46,7 +47,7 @@ struct SimcomLink
 	size_t length;
 	uint32_t sms_started;
 	int overflow, pending_sms, sim_ready;
-	int registered, searching, registration_denied, ceer_pending;
+	int registered, searching, registration_denied, ceer_pending, sim_number_checked;
 	int socket;
 };
 
@@ -325,6 +326,7 @@ static enum SimcomEvent Simcom_Read(UART_HandleTypeDef *uart, SimcomLink *parser
 		parser->pending_sms = 1;
 		return Simcom_NO_EVENT;
 	}
+	GSM_SimNumberCapture(parser->line);
 	if (!strncmp(parser->line, "+CPIN:", 6))
 		parser->sim_ready = !strcmp(parser->line, "+CPIN: READY");
 	if (!strncmp(parser->line, "+CEREG:", 7))
@@ -453,6 +455,8 @@ static int Simcom_PrepareSim(UART_HandleTypeDef *uart, SimcomLink *parser)
 	/* Leave SIM PIN entry to an explicit command from the application. */
 	static const char *const required[] = { "AT", "ATE0", "AT+CPIN?" };
 	parser->sim_ready = 0;
+	parser->sim_number_checked = 0;
+	GSM_SimNumberClear();
 	for (unsigned i = 0; i < sizeof required / sizeof required[0]; ++i)
 	{
 		const char *command = required[i];
@@ -479,7 +483,7 @@ static void Simcom_ConfigureRegisteredModem(UART_HandleTypeDef *uart, SimcomLink
 	                            "\r\n[GSM] Konfiguracja SMS odrzucona lub bez odpowiedzi");
 	if (modem->voice_supported)
 		Simcom_Exchange(uart, parser, "AT+CLIP=1", NULL, 0, Simcom_INIT_TIMEOUT, NULL);
-	static const char *const optional[] = { "AT+COPS?", "AT+CNUM", "AT+CSQ", "AT+CCLK?" };
+	static const char *const optional[] = { "AT+COPS?", "AT+CSQ", "AT+CCLK?" };
 	for (unsigned i = 0; i < sizeof optional / sizeof optional[0]; ++i)
 		Simcom_Exchange(uart, parser, optional[i], NULL, 0, Simcom_INIT_TIMEOUT, NULL);
 }
@@ -617,6 +621,11 @@ static void Simcom_Task(void *argument)
 				{
 					Simcom_ConfigureRegisteredModem(uart, &parser);
 					configured = 1;
+				}
+				if (!parser.sim_number_checked && !parser.ceer_pending)
+				{
+					parser.sim_number_checked = 1;
+					Simcom_Exchange(uart, &parser, "AT+CNUM", NULL, 0, Simcom_INIT_TIMEOUT, NULL);
 				}
 			}
 			last_poll = HAL_GetTick();
