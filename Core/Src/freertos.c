@@ -202,9 +202,9 @@ void StartDefaultTask(void const * argument)
 	//CreateWifiTask ();
 	NetworkStartEthernet ();
 
-	GSM_G510_SetSmsNumber("+48602750923");
-	if ( GSM_G510_Start ( &huart1, GSM_PWR_GPIO_Port, GSM_PWR_Pin ) != pdPASS )
-		DbgDma ( 1, "\r\n[GSM] Start nieudany. Sprawdz USART1 i DMA." );
+//	GSM_G510_SetSmsNumber("+48602750923");
+//	if ( GSM_G510_Start ( &huart1, GSM_PWR_GPIO_Port, GSM_PWR_Pin ) != pdPASS )
+//		DbgDma ( 1, "\r\n[GSM] Start nieudany. Sprawdz USART1 i DMA." );
 
 	/* Infinite loop */
 	for ( ;; )
