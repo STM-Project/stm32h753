@@ -45,7 +45,7 @@ typedef struct
 	size_t length;
 	uint32_t sms_started;
 	int overflow, pending_sms, sim_ready;
-	int registered, searching, registration_denied, ceer_pending, sim_number_checked;
+	int registered, registration_denied, ceer_pending, sim_number_checked;
 } G510Parser;
 
 enum G510Event { G510_NO_EVENT, G510_LINE, G510_PROMPT, G510_UART_ERROR };
@@ -351,7 +351,6 @@ static enum G510Event G510_Read(UART_HandleTypeDef *uart, G510Parser *parser, in
 			parser->ceer_pending = 1;
 		parser->registration_denied = status == 3U;
 		parser->registered = status == 1U || status == 5U;
-		parser->searching = status == 2U;
 		const char *state = status == 1U ? "siec macierzysta" : status == 5U ? "roaming" :
 		                    status == 2U ? "szukanie sieci" : status == 3U ? "odmowa rejestracji" :
 		                    status == 0U ? "niezarejestrowany" : "nieznany stan";
@@ -459,7 +458,7 @@ static int G510_ConfigureRegisteredModem(UART_HandleTypeDef *uart, G510Parser *p
 			return result;
 	}
 	static const char *const optional[] = {
-		"AT+COPS?", "AT+CSMP=49,167", "AT+CSQ", "AT+CCLK?"
+		"AT+COPS?", "AT+CSMP=49,167", "AT+CCLK?"
 	};
 	for (unsigned i = 0; i < sizeof optional / sizeof optional[0]; ++i)
 		G510_Exchange(uart, parser, optional[i], NULL, 0, G510_INIT_TIMEOUT, NULL);
@@ -571,15 +570,14 @@ static void G510_Task(void *argument)
 			    G510_Exchange(uart, &parser, "AT+CREG?", NULL, 0, G510_INIT_TIMEOUT, "+CREG:") == G510_OK &&
 			    !parser.ceer_pending)
 			{
-				if (parser.searching)
-					G510_Exchange(uart, &parser, "AT+CSQ", NULL, 0, G510_INIT_TIMEOUT, "+CSQ:");
-				else if (parser.registered && !configured)
+				G510_Exchange(uart, &parser, "AT+CSQ", NULL, 0, G510_INIT_TIMEOUT, "+CSQ:");
+				if (parser.registered && !configured && !gsmDmaError && !parser.ceer_pending)
 				{
 					configured = G510_ConfigureRegisteredModem(uart, &parser) == G510_OK;
 					DbgDma(1, configured ? "\r\n[GSM] Zarejestrowany, odbior SMS gotowy" :
 					                       "\r\n[GSM] Blad konfiguracji SMS, ponowie probe");
 				}
-				if (!parser.sim_number_checked && !parser.ceer_pending)
+				if (!parser.sim_number_checked && !gsmDmaError && !parser.ceer_pending)
 				{
 					parser.sim_number_checked = 1;
 					G510_Exchange(uart, &parser, "AT+CNUM", NULL, 0, G510_INIT_TIMEOUT, NULL);
