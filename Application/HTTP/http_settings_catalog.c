@@ -598,7 +598,7 @@ static const char page_13_html[] =
     " </div></div>\r\n"
     " <div class=\"corner-radius2\" style=\"margin-left: 0px; height: 660px;\">\r\n"
     " <div class=\"corner-radius\" style=\"margin-left: 10px; height: 630px;\">\r\n"
-    "  <br><a href=\"/lpc.cgi/testemail\" class=\"shiny-button\">Wyslij &nbsp;Email &nbsp;Testowy</a><br>\r\n"
+    "  <br><button type=\"submit\" form=\"smtp-test-form\" name=\"send\" value=\"1\" class=\"shiny-button\">Wyslij &nbsp;Email &nbsp;Testowy</button><br>\r\n"
     " <font size=\"4\" color=\"white\">{{EMAIL_STATUS}}</font>\r\n"
     " <br><br><a href=\"sesjaSMTP.txt\" class=\"shiny-button\">Podglad &nbsp;Sesji &nbsp;SMTP</a><br>\r\n"
     " </div></div>\r\n";

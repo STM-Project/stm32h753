@@ -238,7 +238,11 @@ def build_pages(templates):
             pages.append(extra)
     mail = next(page for page in pages if page["route"] == "/maskimail")
     sender = t["HttpUstawEmailNad"]
-    mail["html"] += sender
+    mail["html"] += sender.replace(
+        '<a href="/lpc.cgi/testemail" class="shiny-button">Wyslij &nbsp;Email &nbsp;Testowy</a>',
+        '<button type="submit" form="smtp-test-form" name="send" value="1" '
+        'class="shiny-button">Wyslij &nbsp;Email &nbsp;Testowy</button>',
+    )
     mail["fields"].extend(metadata(sender))
     pages.append(dict(route="/logic", title="Operacje logiczne", html="{{LOGIC}}", max_instance=13,
                       fields=json.loads((ROOT / "tools/sandwitch_logic_fields.json").read_text())["fields"]))

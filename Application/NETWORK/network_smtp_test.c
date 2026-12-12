@@ -1,4 +1,5 @@
 #include "network_smtp_test.h"
+#include "network_log.h"
 #include "network_tls_client.h"
 #include "http_settings_model.h"
 #include "FreeRTOS.h"
@@ -52,6 +53,9 @@ static void log_line(const char *text)
 		transcript[transcript_used++] = '\n';
 	}
 	taskEXIT_CRITICAL();
+
+	const char *detail = strncmp(text, "SMTP: ", 6U) == 0 ? text + 6 : text;
+	DbgVarDma(1, 160, "\r\n[LAN] SMTP: %s", detail);
 }
 
 size_t NetworkSmtpTestReadLog(char *out, size_t capacity)

@@ -507,6 +507,8 @@ size_t HTTP_SettingsPageRender ( char *out, size_t capacity,
 	}
 	if ( page->field_count != 0U )
 		PageAppend ( &writer, "</form>" );
+	if ( strcmp ( page->route, "/maskimail" ) == 0 )
+		PageAppend ( &writer, "<form id=\"smtp-test-form\" method=\"post\" action=\"/lpc.cgi/testemail\" data-ajax=\"false\"></form>" );
 	PageAppend ( &writer,
 				 "<script>document.getElementById('tu_menu').innerHTML="
 				 "\"<li><a href='/nowa'>Panel graficzny LPC</a></li><li><a href='/'>Panel odczytowy</a></li>"
