@@ -300,6 +300,14 @@ int main(void) {
                 check_response(0, 200, "text/plain; charset=UTF-8");
                 continue;
             }
+            if (!strcmp(path, "/sesjaSMTP.txt")) {
+                check_response(0, 200, "text/plain; charset=UTF-8");
+                continue;
+            }
+            if (!strcmp(path, "/lpc.cgi/testemail")) {
+                check_response(0, 200, "text/html; charset=UTF-8");
+                continue;
+            }
             check_response(0, page->field_count ? 200u : 501u, "text/html; charset=UTF-8");
             body(0, html, sizeof html);
             assert(strstr(html, "<html")); assert(strstr(html, "</html>"));

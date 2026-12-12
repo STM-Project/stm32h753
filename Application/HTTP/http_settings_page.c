@@ -399,7 +399,7 @@ static void PagePlaceholder ( SettingsWriter *writer, const char *token )
 	}
 	if ( strcmp ( token, "EMAIL_STATUS" ) == 0 )
 	{
-		PageAppend ( writer, "Ustawienia SMTP zapisane lokalnie. Wysylanie e-mail wymaga obslugi SMTP w firmware." );
+		PageAppend ( writer, "Test SMTP korzysta z zapisanych ustawien i odbiorcow. Tryb LAN, port 465 lub 587." );
 		return;
 	}
 	if ( strcmp ( token, "RECORDER" ) == 0 || strcmp ( token, "SMS_COMMANDS" ) == 0 )

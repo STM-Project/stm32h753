@@ -165,12 +165,15 @@ static void http_stream_complete_line ( HTTP_RequestStream *stream,
 		}
 	}
 
+	static const char smtp_test_path[] = "/lpc.cgi/testemail";
 	if ( post )
 	{
 		const char *path = channel->line + start;
 		int settings = target_length == 13u && memcmp ( path, "/lpc.cgi/A117", 13u ) == 0;
 		int upload = target_length == 7u && memcmp ( path, "/upload", 7u ) == 0;
-		if ( !settings && !upload )
+		int smtp_test = target_length == sizeof smtp_test_path - 1u &&
+			memcmp ( path, smtp_test_path, sizeof smtp_test_path - 1u ) == 0;
+		if ( !settings && !upload && !smtp_test )
 		{
 			http_stream_bad_request ( stream );
 			return;
@@ -182,8 +185,11 @@ static void http_stream_complete_line ( HTTP_RequestStream *stream,
 		channel->saw_cr = 0u;
 		return;
 	}
-	/* The normalized /upload?body target is reserved for a wire POST. */
-	if ( target_length >= 8u && memcmp ( channel->line + start, "/upload?", 8u ) == 0 )
+	/* Normalized upload and SMTP action targets are reserved for wire POST. */
+	if ( ( target_length >= 8u && memcmp ( channel->line + start, "/upload?", 8u ) == 0 ) ||
+	     ( target_length >= sizeof smtp_test_path &&
+	       memcmp ( channel->line + start, smtp_test_path, sizeof smtp_test_path - 1u ) == 0 &&
+	       channel->line[start + sizeof smtp_test_path - 1u] == '?' ) )
 	{
 		http_stream_bad_request ( stream );
 		return;

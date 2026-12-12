@@ -42,6 +42,10 @@ PREAMBLE = r'''
 #include "http_lpc_panel.h"
 #include "lpc_pages.h"
 #include "relay_states.h"
+static unsigned smtp_starts;
+static const char *NetworkSmtpTestStart(void){++smtp_starts;return "SMTP: wysylka testowa w toku.";}
+static const char *NetworkSmtpTestStatus(void){return "SMTP: stan testowy.";}
+static size_t NetworkSmtpTestReadLog(char *out,size_t cap){return (size_t)snprintf(out,cap,"SMTP: test log\n");}
 #include "GSM/gsm_session_log.h"
 typedef uint8_t u8;
 typedef uint32_t u32;
@@ -226,6 +230,19 @@ int main(void) {
     request(0, "/sesjaLogGSM.txt"); body(0, html, sizeof html);
     assert(strstr(html,"Starsze wpisy usuniete z bufora.\n[GSM] Rejestracja"));
     assert(!strstr(html,"AT+CREG?"));
+    request(0,"/lpc.cgi/testemail"); check_response(0,200,"text/html; charset=UTF-8");
+    assert(smtp_starts==0); body(0,html,sizeof html); assert(strstr(html,"stan testowy"));
+    static const char smtp_get[] = "GET /lpc.cgi/testemail?send=1 HTTP/1.1\r\n\r\n";
+    clear_queue(); HTTP_RequestStreamInit(&stream, HTTP_HandleTarget, NULL);
+    HTTP_RequestStreamFeedRaw(&stream,(const uint8_t *)smtp_get,sizeof smtp_get-1U);
+    assert(smtp_starts==0);check_response(0,400,"text/html; charset=UTF-8");
+    static const char smtp_post[] = "POST /lpc.cgi/testemail HTTP/1.1\r\n"
+        "Content-Type: application/x-www-form-urlencoded\r\nContent-Length: 6\r\n\r\nsend=1";
+    clear_queue(); HTTP_RequestStreamInit(&stream, HTTP_HandleTarget, NULL);
+    HTTP_RequestStreamFeedRaw(&stream,(const uint8_t *)smtp_post,sizeof smtp_post-1U);
+    assert(smtp_starts==1);check_response(0,200,"text/html; charset=UTF-8");
+    request(0,"/sesjaSMTP.txt");check_response(0,200,"text/plain; charset=UTF-8");
+    body(0,html,sizeof html);assert(strstr(html,"SMTP: test log"));
     const char *aliases[] = {"/set", "/Set", "/3main"};
     for (unsigned i = 0; i < sizeof aliases / sizeof aliases[0]; ++i) {
         request(0, aliases[i]); check_response(0, 200, "text/html; charset=UTF-8");
