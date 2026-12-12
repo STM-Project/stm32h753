@@ -34,7 +34,7 @@
 #include "timer.h"
 #include "LCD_PortH7.h"
 #include "network_start.h"
-#include "gsm.h"
+#include "GSM/gsm.h"
 #include "usart.h"
 /* USER CODE END Includes */
 

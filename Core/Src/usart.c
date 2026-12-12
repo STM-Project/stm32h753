@@ -24,7 +24,7 @@
 #include "mini_printf.h"
 #include "_debug.h"
 #include "esp32wroom.h"
-#include "gsm.h"
+#include "GSM/gsm.h"
 #include "FreeRTOS.h"
 #include "task.h"
 //#include "esp32wroom.h"
