@@ -296,6 +296,10 @@ int main(void) {
             char path[64];
             assert(HTTP_SettingsCatalogPath(page, (uint16_t)instance, path, sizeof path));
             request(0, path);
+            if (!strcmp(path, "/sesjaLogGSM.txt")) {
+                check_response(0, 200, "text/plain; charset=UTF-8");
+                continue;
+            }
             check_response(0, page->field_count ? 200u : 501u, "text/html; charset=UTF-8");
             body(0, html, sizeof html);
             assert(strstr(html, "<html")); assert(strstr(html, "</html>"));

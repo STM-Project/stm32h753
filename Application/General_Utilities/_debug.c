@@ -6,6 +6,7 @@
  */
 
 #include <_debug.h>
+#include "GSM/gsm_session_log.h"
 #include <string.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -87,6 +88,8 @@ void DbgDmaQue(int on, char *txt, int lenTxt);
 
 static void DbgSendDma(char *txt)				/* funkcja ta wywolywana z roznych watkow, trzeba zastosowac mutex i semafor, ktory jest zwalniany w przerwaniu przy wyjsciu a najlepiej zastosowac kolejke (dla logow), ktora jest obslugiwana w osobnym watku */
 {
+	if (__get_IPSR() == 0U)
+		GSM_SessionLogCapture(txt);
 	DbgDmaQue(1,txt,0);
 }
 

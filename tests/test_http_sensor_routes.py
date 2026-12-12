@@ -42,6 +42,7 @@ PREAMBLE = r'''
 #include "http_lpc_panel.h"
 #include "lpc_pages.h"
 #include "relay_states.h"
+#include "GSM/gsm_session_log.h"
 typedef uint8_t u8;
 typedef uint32_t u32;
 static uint32_t test_tick;
@@ -211,6 +212,20 @@ int main(void) {
     request(0,"/nowa");check_response(0,503,"text/html; charset=UTF-8");
     body(0,html,sizeof html);assert(strstr(html,"brak pliku testowego"));
     lpc_panel_missing=0;
+    request(0, "/sesjaLogGSM.txt"); check_response(0, 200, "text/plain; charset=UTF-8");
+    body(0, html, sizeof html); assert(strstr(html,"Brak logow GSM"));
+    GSM_SessionLogCapture("\r\n[GSM] TX AT: AT+CREG?");
+    GSM_SessionLogCapture("\r\n[GSM] RX: +CREG: 0,1");
+    GSM_SessionLogCapture("\r\n[GSM] SMS odebrany: private body");
+    GSM_SessionLogCapture("\r\nETH: unrelated");
+    request(0, "/sesjaLogGSM.txt"); check_response(0, 200, "text/plain; charset=UTF-8");
+    body(0, html, sizeof html);
+    assert(strstr(html,"[GSM] TX AT: AT+CREG?\n[GSM] RX: +CREG: 0,1\n"));
+    assert(!strstr(html,"private body") && !strstr(html,"unrelated"));
+    for (unsigned i=0; i<5000; ++i) GSM_SessionLogCapture("\r\n[GSM] Rejestracja (1): siec macierzysta");
+    request(0, "/sesjaLogGSM.txt"); body(0, html, sizeof html);
+    assert(strstr(html,"Starsze wpisy usuniete z bufora.\n[GSM] Rejestracja"));
+    assert(!strstr(html,"AT+CREG?"));
     const char *aliases[] = {"/set", "/Set", "/3main"};
     for (unsigned i = 0; i < sizeof aliases / sizeof aliases[0]; ++i) {
         request(0, aliases[i]); check_response(0, 200, "text/html; charset=UTF-8");
@@ -364,6 +379,7 @@ def compile_and_run(harness, runner=None):
                         str(ROOT / "Application/HTTP/http_settings_model.c"),
                         str(ROOT / "Application/HTTP/http_settings_page.c"),
                         str(ROOT / "Application/GSM/gsm_sim_number.c"),
+                        str(ROOT / "Application/GSM/gsm_session_log.c"),
                         str(ROOT / "Application/General_Utilities/mini_printf.c"),
                         "-o", str(executable)], check=True)
         if runner:

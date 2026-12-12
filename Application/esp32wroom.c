@@ -1,3 +1,4 @@
+#include "GSM/gsm_session_log.h"
 #include "http_lcd_panels.h"
 #include "memory_debug.h"
 /*
@@ -162,6 +163,7 @@ typedef enum
 	WWW_MAIN_SETTING,
 	WWW_MAIN_READ,
 	WWW_DATA_REFRESH,
+	WWW_GSM_SESSION_LOG,
 	WWW_LPC_ASSET,
 	WWW_LPC_DATA,
 	WWW_OUTPUT_CONTROL,
@@ -985,6 +987,10 @@ static char* HTTP_SetWeb(int channel, int nrWWW)
 		httpPar.web[channel][nrPartWWW] = (char *) HttpStructMainReadPanel;
 		httpPar.siz[channel][nrPartWWW++] = mini_strlen ( HttpStructMainReadPanel );
 		break;
+	case WWW_GSM_SESSION_LOG:
+		httpPar.web[channel][nrPartWWW] = httpBuff;
+		httpPar.siz[channel][nrPartWWW++] = (u32) GSM_SessionLogRead ( httpBuff, sizeof httpPageBuff[channel] );
+		break;
 	case WWW_DATA_REFRESH:
 		/* Retain this slot's snapshot and overlay requested/reported output
 		 * states in the legacy protocol's 13-byte output block. */
@@ -1338,7 +1344,7 @@ static char* HTTP_SetWeb(int channel, int nrWWW)
 			contentType = "application/json; charset=UTF-8";
 		else if ( nrWWW == WWW_LPC_ASSET )
 			contentType = httpLpcAsset[channel]->content_type;
-		else if ( nrWWW == WWW_DATA_REFRESH || ( nrWWW == WWW_OUTPUT_CONTROL && httpSensorNotice[channel] ) )
+		else if ( nrWWW == WWW_DATA_REFRESH || nrWWW == WWW_GSM_SESSION_LOG || ( nrWWW == WWW_OUTPUT_CONTROL && httpSensorNotice[channel] ) )
 			contentType = "text/plain; charset=UTF-8";
 		else if ( nrWWW == WWW_FAVICON )
 			contentType = "image/x-icon";
@@ -1651,6 +1657,11 @@ static void HTTP_HandleTarget ( unsigned channel, const char *target, size_t len
 			else
 				status = 400;
 		}
+	}
+	else if ( HTTP_TargetEquals ( target, length, "/sesjaLogGSM.txt" ) )
+	{
+		page = WWW_GSM_SESSION_LOG;
+		status = 200;
 	}
 	else if ( HTTP_TargetEquals ( target, length, "/TME.txt" ) )
 	{
